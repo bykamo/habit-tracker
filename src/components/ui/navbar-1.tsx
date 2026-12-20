@@ -58,10 +58,10 @@ const Navbar1 = ({ user, activeHabitsCount, onLogout, onRequestSignIn, onDeleteA
           whileHover={{ scale: 1.02 }}
           transition={{ duration: 0.3 }}
         >
-          <div className="w-[42px] h-[42px] mr-2 md:mr-3 flex items-center justify-center overflow-hidden rounded-full">
+          <div className="w-[42px] h-[42px] mr-2 md:mr-3 flex items-center justify-center overflow-hidden rounded-full bg-white ring-1 ring-border/60 dark:ring-white/15 shrink-0">
             <img 
               src="/logo.webp" 
-              alt="Habit Tracker" 
+              alt="HabitKu" 
               className="w-[42px] h-[42px] rounded-full object-cover"
             />
           </div>
@@ -182,7 +182,7 @@ const Navbar1 = ({ user, activeHabitsCount, onLogout, onRequestSignIn, onDeleteA
                       ) : (
                         <AvatarImage
                           src="/logo.webp"
-                          alt="Logo"
+                          alt="HabitKu"
                           className="object-cover opacity-50"
                         />
                       )}
@@ -326,9 +326,9 @@ const Navbar1 = ({ user, activeHabitsCount, onLogout, onRequestSignIn, onDeleteA
                         onDeleteAll()
                         toggleMenu()
                       }}
-                      className="flex items-center gap-3 p-3 text-rose-600 hover:bg-rose-50 rounded-xl transition-colors text-left"
+                      className="flex items-center gap-3 p-3 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition-colors text-left"
                     >
-                      <Trash2 className="h-5 w-5 text-gray-500 dark:text-gray-400" />
+                      <Trash2 className="h-5 w-5 text-rose-600" />
                       <span>{t('nav.deleteAll')}</span>
                     </motion.button>
 
