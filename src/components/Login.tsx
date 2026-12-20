@@ -171,7 +171,7 @@ export function Login() {
         transition={{ duration: 0.45, ease: 'easeOut' }}
         className="w-full max-w-sm relative z-10"
       >
-        <div className="relative bg-card/60 backdrop-blur-2xl rounded-[2rem] p-7 border border-white/30 shadow-[0_32px_64px_-16px_rgba(15,23,42,0.18)] overflow-hidden">
+        <div className="relative bg-card/70 backdrop-blur-2xl rounded-3xl p-7 border border-border/60 dark:border-white/10 shadow-[0_24px_56px_-16px_rgba(15,23,42,0.16)] overflow-hidden">
           <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
             <LanguageSwitch />
             <Button 
@@ -190,7 +190,7 @@ export function Login() {
               whileHover={{ scale: 1.08 }}
               className="mx-auto w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full border border-white/50 flex items-center justify-center bg-white shadow-[0_16px_32px_-14px_rgba(15,23,42,0.5)] overflow-hidden"
             >
-              <img src="/logo.webp" alt="Habit Tracker" className="w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full object-cover" />
+              <img src="/logo.webp" alt="HabitKu" className="w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full object-cover" />
             </motion.div>
             <div className="space-y-1">
               <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
@@ -247,7 +247,7 @@ export function Login() {
                         <button
                           type="button"
                           onClick={() => goTo('forgot')}
-                          className="text-[10px] font-medium text-muted-foreground hover:text-primary transition-colors"
+                          className="text-xs font-medium text-muted-foreground hover:text-primary transition-colors"
                         >
                           {t('login.forgotPassword')}
                         </button>
@@ -273,8 +273,8 @@ export function Login() {
                       <div className="absolute inset-0 flex items-center">
                         <span className="w-full border-t border-border/40" />
                       </div>
-                      <div className="relative flex justify-center text-[10px] uppercase">
-                        <span className="bg-card/80 backdrop-blur px-3 text-muted-foreground/60 font-semibold tracking-[0.18em]">
+                      <div className="relative flex justify-center text-[11px] uppercase">
+                        <span className="bg-card/85 backdrop-blur px-3 text-muted-foreground/70 font-semibold tracking-[0.16em]">
                           {t('login.orOtherOptions')}
                         </span>
                       </div>
@@ -317,7 +317,7 @@ export function Login() {
                     )}
                   </div>
 
-                  <p className="pt-2 text-center text-[11px] text-muted-foreground">
+                  <p className="pt-2 text-center text-xs text-muted-foreground">
                     {t('login.newHere')}{' '}
                     <button
                       type="button"

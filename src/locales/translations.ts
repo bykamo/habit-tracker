@@ -208,7 +208,7 @@ export interface Translations {
 export const translations: Record<Language, Translations> = {
   id: {
     nav: {
-      title: 'Habit Tracker',
+      title: 'HabitKu',
       activeHabits: 'kebiasaan aktif',
       profile: 'Profil Saya',
       darkMode: 'Mode Gelap',
@@ -412,7 +412,7 @@ export const translations: Record<Language, Translations> = {
   },
   en: {
     nav: {
-      title: 'Habit Tracker',
+      title: 'HabitKu',
       activeHabits: 'active habits',
       profile: 'My Profile',
       darkMode: 'Dark Mode',
