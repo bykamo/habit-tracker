@@ -15,7 +15,7 @@
 
 Aplikasi habit tracker modern dengan cloud sync, statistik interaktif, streak, heatmap aktivitas, dark mode, dan pengalaman mobile yang responsif.
 
-🌐 **Aplikasi live:** [app.habitku.web.id](https://app.habitku.web.id) · **Landing page:** [`landing/index.html`](landing/index.html) (halaman promosi statis, dulu repo `htracker` terpisah)
+🌐 **Aplikasi live:** [app.habitku.web.id](https://app.habitku.web.id) · **Landing page:** [bykamo.github.io/habit-tracker](https://bykamo.github.io/habit-tracker/) (folder `docs/`, GitHub Pages)
 
 </div>
 
