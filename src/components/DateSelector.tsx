@@ -2,50 +2,55 @@ import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
 import { useLanguage } from '@/context/language-context';
+import { addLocalDays, parseLocalDate, todayLocalStr } from '@/lib/date';
 
 interface DateSelectorProps {
   selectedDate: string;
   onDateChange: (date: string) => void;
+  todayStr?: string;
 }
 
-export function DateSelector({ selectedDate, onDateChange }: DateSelectorProps) {
+export function DateSelector({ selectedDate, onDateChange, todayStr }: DateSelectorProps) {
   const { t, language } = useLanguage();
-  const { displayDate, isToday } = useMemo(() => {
-    const date = new Date(selectedDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    date.setHours(0, 0, 0, 0);
-    
-    const isToday = date.getTime() === today.getTime();
-    
+  const effectiveToday = todayStr ?? todayLocalStr();
+
+  const { displayDate, isToday, isAtOrAfterToday } = useMemo(() => {
+    const date = parseLocalDate(selectedDate);
+    const isToday = selectedDate === effectiveToday;
+    const isAtOrAfterToday = selectedDate >= effectiveToday;
+
     const options: Intl.DateTimeFormatOptions = {
       weekday: 'long',
       year: 'numeric',
       month: 'long',
       day: 'numeric',
     };
-    
+
     const localeStr = language === 'id' ? 'id-ID' : 'en-US';
     return {
-      displayDate: date.toLocaleDateString(localeStr, options),
+      displayDate: Number.isNaN(date.getTime())
+        ? selectedDate
+        : date.toLocaleDateString(localeStr, options),
       isToday,
+      isAtOrAfterToday,
     };
-  }, [selectedDate, language]);
+  }, [selectedDate, effectiveToday, language]);
 
   const goToPreviousDay = () => {
-    const date = new Date(selectedDate);
-    date.setDate(date.getDate() - 1);
-    onDateChange(date.toISOString().split('T')[0]);
+    const prev = addLocalDays(selectedDate, -1);
+    if (prev) onDateChange(prev);
   };
 
   const goToNextDay = () => {
-    const date = new Date(selectedDate);
-    date.setDate(date.getDate() + 1);
-    onDateChange(date.toISOString().split('T')[0]);
+    const currentToday = todayLocalStr();
+    if (selectedDate >= currentToday) return;
+    const next = addLocalDays(selectedDate, 1);
+    if (!next) return;
+    onDateChange(next > currentToday ? currentToday : next);
   };
 
   const goToToday = () => {
-    onDateChange(new Date().toISOString().split('T')[0]);
+    onDateChange(todayLocalStr());
   };
 
   return (
@@ -56,10 +61,11 @@ export function DateSelector({ selectedDate, onDateChange }: DateSelectorProps) 
           size="icon"
           onClick={goToPreviousDay}
           className="h-9 w-9"
+          aria-label="Hari sebelumnya"
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        
+
         <div className="flex items-center gap-2 px-3 py-2 bg-secondary rounded-lg min-w-[200px] justify-center">
           <Calendar className="h-4 w-4 text-muted-foreground" />
           <span className="text-sm font-medium">{displayDate}</span>
@@ -69,12 +75,14 @@ export function DateSelector({ selectedDate, onDateChange }: DateSelectorProps) 
             </span>
           )}
         </div>
-        
+
         <Button
           variant="outline"
           size="icon"
           onClick={goToNextDay}
+          disabled={isAtOrAfterToday}
           className="h-9 w-9"
+          aria-label="Hari berikutnya"
         >
           <ChevronRight className="h-4 w-4" />
         </Button>

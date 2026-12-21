@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { format, subDays, addDays, startOfWeek, endOfWeek, eachDayOfInterval } from "date-fns";
+import { addDays, startOfWeek, endOfWeek, eachDayOfInterval } from "date-fns";
 import { useLanguage } from "@/context/language-context";
+import { addLocalDays, formatLocalDate, parseLocalDate, todayLocalStr } from "@/lib/date";
 
 interface ContributionDay {
   date: string;
@@ -13,6 +14,7 @@ interface ContributionDay {
 interface GitHubCalendarProps {
   data: ContributionDay[];
   onDayClick?: (date: string) => void;
+  todayStr?: string;
 }
 
 // Colors - GitHub-style contribution graph colors
@@ -29,6 +31,11 @@ const lightColors = {
   red2: "#f85149",
   red3: "#da3633",
   red4: "#b42318",
+  // Balanced (good === bad > 0) - Amber/Neutral
+  amber1: "#fde68a",
+  amber2: "#fcd34d",
+  amber3: "#f59e0b",
+  amber4: "#d97706",
 };
 
 // Dark mode colors (GitHub dark theme style)
@@ -44,6 +51,11 @@ const darkColors = {
   red2: "#6e2c2f",
   red3: "#b3383b",
   red4: "#ff6b6b",
+  // Balanced (good === bad > 0) - Amber/Neutral
+  amber1: "#451a03",
+  amber2: "#78350f",
+  amber3: "#b45309",
+  amber4: "#f59e0b",
 };
 
 // Helper to blend colors based on good vs bad ratio
@@ -80,17 +92,17 @@ const blendColors = (good: number, bad: number, isDark: boolean): string => {
     }
   }
 
-  // Perfect balance (mix - use green as base with higher intensity)
-  if (intensity <= 0.25) return isDark ? darkColors.green1 : lightColors.green1;
-  if (intensity <= 0.5) return isDark ? darkColors.green2 : lightColors.green2;
-  if (intensity <= 0.75) return isDark ? darkColors.green3 : lightColors.green3;
-  return isDark ? darkColors.green4 : lightColors.green4;
+  // Balanced (good === bad > 0) -> netral/amber, bukan hijau
+  if (intensity <= 0.25) return isDark ? darkColors.amber1 : lightColors.amber1;
+  if (intensity <= 0.5) return isDark ? darkColors.amber2 : lightColors.amber2;
+  if (intensity <= 0.75) return isDark ? darkColors.amber3 : lightColors.amber3;
+  return isDark ? darkColors.amber4 : lightColors.amber4;
 };
 
-const GitHubCalendar = ({ data, onDayClick }: GitHubCalendarProps) => {
+const GitHubCalendar = ({ data, onDayClick, todayStr }: GitHubCalendarProps) => {
   const { language, t } = useLanguage();
-  const today = new Date();
-  const startDate = subDays(today, 364);
+  const resolvedTodayStr = todayStr ?? todayLocalStr();
+  const startDate = parseLocalDate(addLocalDays(resolvedTodayStr, -364));
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [startX, setStartX] = useState(0);
@@ -154,20 +166,22 @@ const GitHubCalendar = ({ data, onDayClick }: GitHubCalendarProps) => {
   const emptyText = t('stats.empty');
 
   // Generate weeks - use 53 weeks to ensure today is covered (365 days can span 53 weeks)
+  const weekStarts: Date[] = [];
   const weeks: React.ReactElement[] = [];
   let weekStart = startOfWeek(startDate, { weekStartsOn: 1 });
 
   for (let w = 0; w < 53; w++) {
+    weekStarts.push(weekStart);
     const days = eachDayOfInterval({
       start: weekStart,
       end: endOfWeek(weekStart, { weekStartsOn: 1 }),
     });
 
     const dayCells = days.map((day, d) => {
-      const dayStr = format(day, 'yyyy-MM-dd');
+      const dayStr = formatLocalDate(day);
       const val = lookup.get(dayStr) || { good: 0, bad: 0 };
       const bg = getColor(val.good, val.bad);
-      const isFuture = day > today;
+      const isFuture = dayStr > resolvedTodayStr;
 
       return (
         <button
@@ -187,16 +201,27 @@ const GitHubCalendar = ({ data, onDayClick }: GitHubCalendarProps) => {
     weekStart = addDays(weekStart, 7);
   }
 
-  // Month labels
-  const months: React.ReactElement[] = [];
-  for (let m = 0; m < 12; m++) {
-    const mDate = addDays(startDate, m * 30);
-    months.push(
-      <span key={m} className="text-[10px] text-muted-foreground" style={{ width: '8.33%', textAlign: 'center' }}>
-        {monthNames[mDate.getMonth()]}
-      </span>
+  // Month labels aligned directly to actual week columns (no overlap)
+  const monthLabels = weekStarts.map((ws, w) => {
+    const month = ws.getMonth();
+    const isMonthChange = w === 0 || month !== weekStarts[w - 1].getMonth();
+    const soonChanges =
+      w === 0 &&
+      ((weekStarts[1] && weekStarts[1].getMonth() !== month) ||
+        (weekStarts[2] && weekStarts[2].getMonth() !== month));
+
+    const label = isMonthChange && !soonChanges ? monthNames[month] : '';
+
+    return (
+      <div key={w} className="w-3 shrink-0 relative h-4">
+        {label && (
+          <span className="absolute left-0 top-0 whitespace-nowrap text-[10px] text-muted-foreground leading-none">
+            {label}
+          </span>
+        )}
+      </div>
     );
-  }
+  });
 
   // Scroll to end on mount
   useEffect(() => {
@@ -217,10 +242,10 @@ const GitHubCalendar = ({ data, onDayClick }: GitHubCalendarProps) => {
       >
         <div className="min-w-max">
           {/* Month labels */}
-          <div className="flex mb-2">
+          <div className="flex mb-1">
             <div className="w-8 shrink-0" />
-            <div className="flex w-full justify-between px-1" style={{ minWidth: '832px' }}>
-              {months}
+            <div className="flex gap-1">
+              {monthLabels}
             </div>
           </div>
 

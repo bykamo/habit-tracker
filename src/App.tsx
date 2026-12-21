@@ -8,6 +8,8 @@ import {
   parseNotifiedResets,
   parseTodayHabitOrder,
 } from '@/lib/user-cache';
+import { addLocalDays, msUntilNextLocalMidnight, todayLocalStr } from '@/lib/date';
+import { buildContributionData, calculateDailyProgress } from '@/lib/habit-stats';
 import { Navbar1 } from '@/components/ui/navbar-1';
 import { FloatingBottomNav } from '@/components/ui/floating-bottom-nav';
 import { DailyHero } from '@/components/DailyHero';
@@ -23,7 +25,6 @@ import { BadHabitIcon } from '@/components/icons/BadHabitIcon';
 import { GoodHabitIcon } from '@/components/icons/GoodHabitIcon';
 import type { HabitType } from '@/types/habit';
 import { Toaster, toast } from 'sonner';
-import { subDays, format } from 'date-fns';
 import {
   Dialog,
   DialogContent,
@@ -44,19 +45,14 @@ const GitHubCalendar = lazy(() => import('@/components/ui/git-hub-calendar').the
 // Memoized HabitCard to prevent unnecessary re-renders
 const MemoizedHabitCard = memo(HabitCard);
 
-// Generate last 365 days of dates - only once
-const generateDates = (): string[] => {
+// Generate last 365 days ending at todayStr (local date)
+const generateDates = (todayStr: string): string[] => {
   const dates: string[] = [];
-  const today = new Date();
   for (let i = 364; i >= 0; i--) {
-    const date = subDays(today, i);
-    dates.push(format(date, 'yyyy-MM-dd'));
+    dates.push(addLocalDays(todayStr, -i));
   }
   return dates;
 };
-
-// Pre-calculate all dates (constant)
-const ALL_DATES = generateDates();
 
 function readUserPrefs(userKey: string): { customAvatar: string | null; todayOrder: string[] } {
   if (typeof window === 'undefined') {
@@ -143,12 +139,59 @@ function App() {
     getHabitStats,
   } = useHabits();
 
+  // Reactive local todayStr that updates across midnight (timer + visibilitychange + focus)
+  const [todayStr, setTodayStr] = useState(() => todayLocalStr());
+
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const syncToday = () => {
+      const currentToday = todayLocalStr();
+      setTodayStr(prev => (prev !== currentToday ? currentToday : prev));
+    };
+
+    const scheduleNextMidnight = () => {
+      if (timerId !== null) clearTimeout(timerId);
+      timerId = setTimeout(() => {
+        syncToday();
+        scheduleNextMidnight();
+      }, msUntilNextLocalMidnight());
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncToday();
+        scheduleNextMidnight();
+      }
+    };
+
+    scheduleNextMidnight();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', syncToday);
+
+    return () => {
+      if (timerId !== null) clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', syncToday);
+    };
+  }, []);
+
+  const allDates = useMemo(() => generateDates(todayStr), [todayStr]);
+
+  const isMountedRef = useRef(true);
+  const activeUserKeyRef = useRef(userKey);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    activeUserKeyRef.current = userKey;
+  }, [userKey]);
+
   // All hooks must be before any early return
-  const [selectedDate, setSelectedDate] = useState(() => {
-    // Use local timezone (not UTC) for date
-    const today = new Date();
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  });
+  const [selectedDate, setSelectedDate] = useState(() => todayLocalStr());
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('today');
   const activeTabRef = useRef(activeTab);
@@ -169,14 +212,16 @@ function App() {
         // Hanya cek streak reset untuk Good Habit (abaikan Bad Habit)
         if (habit.type !== 'good') return;
 
-        const stats = getHabitStats(habit.id);
+        const stats = getHabitStats(habit.id, todayStr);
         // Jika streak 0 tapi pernah ada history
         if (stats.currentStreak === 0 && stats.totalCompleted > 0) {
-          const habitLogs = logs.filter(l => l.habitId === habit.id && l.completed);
+          const habitLogs = logs.filter(
+            l => l.habitId === habit.id && l.completed && l.date <= todayStr,
+          );
           if (habitLogs.length > 0) {
-            habitLogs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+            habitLogs.sort((a, b) => b.date.localeCompare(a.date));
             const lastDate = habitLogs[0].date;
-            
+
             // Jika reset ini belum pernah dinotifikasi
             if (notifiedResets[habit.id] !== lastDate) {
               toast.error(t('toast.streakReset', { name: habit.name }), {
@@ -196,7 +241,7 @@ function App() {
     } catch (e) {
       console.error("Error checking streak resets", e);
     }
-  }, [isLoaded, loadedKey, activeHabits, logs, getHabitStats, t, userKey, cacheKeys.notifiedResets]);
+  }, [isLoaded, loadedKey, activeHabits, logs, getHabitStats, todayStr, t, userKey, cacheKeys.notifiedResets]);
   
   const [addHabitType, setAddHabitType] = useState<HabitType>('good');
   const [isDeleteAllDialogOpen, setIsDeleteAllDialogOpen] = useState(false);
@@ -266,54 +311,24 @@ function App() {
     }
   }, []);
 
-  // Generate contribution data with good/bad counts - OPTIMIZED
+  // Generate contribution data with raw good/bad counts (berjalan juga di Preview/Dev Mode)
   const contributionData: ContributionDay[] = useMemo(() => {
-    if (!user || !isLoaded) return [];
+    if ((!user && !isPreviewMode && !isDevMode) || !isLoaded) return [];
+    return buildContributionData(activeHabits, logs, allDates, todayStr);
+  }, [logs, activeHabits, user, isPreviewMode, isDevMode, isLoaded, allDates, todayStr]);
 
-    // Pre-index habits by ID for O(1) lookup instead of O(n) find()
-    const habitTypeById = new Map<string, string>();
-    for (const habit of activeHabits) {
-      habitTypeById.set(habit.id, habit.type);
-    }
-
-    // Pre-index logs by date for O(1) lookup
-    const logsByDate = new Map<string, { good: number; bad: number }>();
-    for (const log of logs) {
-      if (!log.completed) continue;
-      const habitType = habitTypeById.get(log.habitId);
-      if (!habitType) continue;
-
-      const existing = logsByDate.get(log.date);
-      if (existing) {
-        if (habitType === 'good') existing.good++;
-        else existing.bad++;
-      } else {
-        logsByDate.set(log.date, {
-          good: habitType === 'good' ? 1 : 0,
-          bad: habitType === 'bad' ? 1 : 0,
-        });
-      }
-    }
-
-    // Build data array in single pass - O(365) instead of O(365 * n * m)
-    const data = ALL_DATES.map(date => {
-      const counts = logsByDate.get(date) || { good: 0, bad: 0 };
-      return {
-        date,
-        goodCount: Math.min(counts.good, 4),
-        badCount: Math.min(counts.bad, 4),
-      };
-    });
-
-    return data;
-  }, [logs, activeHabits, user, isLoaded]);
-
-  // Create key for calendar re-render - use total activity count for efficient change detection
+  // Create key for calendar re-render - use total activity count + todayStr for efficient change detection
   const calendarKey = useMemo(() => {
     const totalActivity = contributionData.reduce((sum, d) => sum + d.goodCount + d.badCount, 0);
     const nonZeroDays = contributionData.filter(d => d.goodCount > 0 || d.badCount > 0).length;
-    return `${totalActivity}-${nonZeroDays}-${contributionData.length}`;
-  }, [contributionData]);
+    return `${totalActivity}-${nonZeroDays}-${contributionData.length}-${todayStr}`;
+  }, [contributionData, todayStr]);
+
+  // Progres harian hanya menghitung habit baik (centang habit buruk = kejadian/relapse)
+  const dailyProgress = useMemo(
+    () => calculateDailyProgress(activeHabits, logs, selectedDate, todayStr),
+    [activeHabits, logs, selectedDate, todayStr],
+  );
 
   // Show welcome toast on first load (always call hook)
   useEffect(() => {
@@ -355,80 +370,152 @@ function App() {
     photoURL: null,
   } as any : null);
 
-  const handleAddHabit = (name: string, type: HabitType) => {
-    if (isPreviewMode) {
-      toast.info('Sign in to save your habits permanently!', {
-        description: 'You are currently in Preview Mode.',
+  const handleAddHabit = async (name: string, type: HabitType) => {
+    try {
+      await addHabit(name, type);
+      if (isPreviewMode) {
+        toast.info('Masuk untuk menyimpan kebiasaan secara permanen!', {
+          description: 'Kamu sedang berada di Mode Pratinjau.',
+        });
+      }
+      toast.success('Kebiasaan berhasil ditambahkan!', {
+        description: `"${name}" telah ditambahkan ke daftar kebiasaan ${type === 'good' ? 'baik' : 'buruk'}.`,
+      });
+    } catch (error) {
+      console.error('Error adding habit:', error);
+      toast.error('Gagal menambahkan kebiasaan', {
+        description: 'Terjadi kesalahan saat menyimpan kebiasaan. Silakan coba lagi.',
       });
     }
-    addHabit(name, type);
-    toast.success('Kebiasaan berhasil ditambahkan!', {
-      description: `"${name}" telah ditambahkan ke daftar kebiasaan ${type === 'good' ? 'baik' : 'buruk'}.`,
-    });
   };
 
-  const handleAddFromTemplate = (templateKey: string) => {
+  const handleUpdateHabit = async (id: string, updates: Parameters<typeof updateHabit>[1]) => {
+    try {
+      await updateHabit(id, updates);
+    } catch (error) {
+      console.error('Error updating habit:', error);
+      toast.error('Gagal memperbarui kebiasaan', {
+        description: 'Terjadi kesalahan saat menyimpan perubahan. Silakan coba lagi.',
+      });
+    }
+  };
+
+  const handleAddFromTemplate = async (templateKey: string) => {
     const templatesMap = currentTranslations.templates;
     const templateData = templatesMap[templateKey as keyof typeof templatesMap];
 
-    if (templateData && typeof templateData === 'object' && 'habits' in templateData) {
-      const habitsList = (templateData as { name: string; habits: string[] }).habits;
-      const templateName = (templateData as { name: string; habits: string[] }).name;
-      habitsList.forEach((habitName, index) => {
-        setTimeout(() => {
-          addHabit(habitName, 'good');
-        }, index * 200);
-      });
+    if (!templateData || typeof templateData !== 'object' || !('habits' in templateData)) {
+      return;
+    }
+
+    const habitsList = (templateData as { name: string; habits: string[] }).habits;
+    const templateName = (templateData as { name: string; habits: string[] }).name;
+    const startUserKey = activeUserKeyRef.current;
+
+    let addedCount = 0;
+    let failedCount = 0;
+
+    for (const habitName of habitsList) {
+      if (!isMountedRef.current || activeUserKeyRef.current !== startUserKey) {
+        return;
+      }
+      try {
+        await addHabit(habitName, 'good');
+        addedCount++;
+      } catch (error) {
+        console.error('Error adding habit from template:', habitName, error);
+        failedCount++;
+      }
+    }
+
+    if (!isMountedRef.current || activeUserKeyRef.current !== startUserKey) {
+      return;
+    }
+
+    if (addedCount > 0 && failedCount === 0) {
       const titleMsg = templatesMap.templateAdded.replace('{name}', templateName);
-      const descMsg = templatesMap.habitsAddedCount.replace('{count}', String(habitsList.length));
+      const descMsg = templatesMap.habitsAddedCount.replace('{count}', String(addedCount));
       toast.success(titleMsg, {
         description: descMsg,
       });
+    } else if (addedCount > 0) {
+      toast.warning(`Sebagian template "${templateName}" ditambahkan`, {
+        description: `${addedCount} berhasil ditambahkan, ${failedCount} gagal.`,
+      });
+    } else {
+      toast.error(`Gagal menambahkan template "${templateName}"`, {
+        description: 'Tidak ada kebiasaan yang berhasil disimpan. Silakan coba lagi.',
+      });
     }
   };
 
-  const handleDeleteHabit = (id: string, name: string) => {
-    deleteHabit(id);
-    toast.success('Kebiasaan dihapus', {
-      description: `"${name}" telah dihapus dari daftar.`,
-    });
+  const handleDeleteHabit = async (id: string, name: string) => {
+    try {
+      await deleteHabit(id);
+      toast.success('Kebiasaan dihapus', {
+        description: `"${name}" telah dihapus dari daftar.`,
+      });
+    } catch (error) {
+      console.error('Error deleting habit:', error);
+      toast.error('Gagal menghapus kebiasaan', {
+        description: `Tidak dapat menghapus "${name}". Silakan coba lagi.`,
+      });
+    }
   };
 
-  const handleToggleHabit = async (habitId: string, _habitName: string, _type: HabitType) => {
+  const handleToggleHabit = async (habitId: string, _habitName: string, type: HabitType) => {
     const wasCompleted = getHabitLog(habitId, selectedDate);
-    
-    // For Today tab: IMMEDIATELY add to pendingHide BEFORE async operation
-    // This ensures the habit stays visible during the entire animation
-    if (!wasCompleted && activeTabRef.current === 'today') {
+    const shouldHideAfterCheck = type === 'good' && !wasCompleted && activeTabRef.current === 'today';
+
+    // For Today tab (habit baik saja): IMMEDIATELY add to pendingHide BEFORE async operation
+    // Habit buruk tidak pernah disembunyikan sebagai "selesai" di tab Hari Ini
+    if (shouldHideAfterCheck) {
       setPendingHideHabits(prev => new Set([...prev, habitId]));
     }
-    
-    const isCompleted = await toggleHabitLog(habitId, selectedDate);
 
-    // Add fade animation when completing (checking) a habit
-    if (isCompleted && !wasCompleted) {
+    let isCompleted: boolean;
+    try {
+      isCompleted = await toggleHabitLog(habitId, selectedDate);
+    } catch {
+      if (shouldHideAfterCheck) {
+        setPendingHideHabits(prev => {
+          const next = new Set([...prev]);
+          next.delete(habitId);
+          return next;
+        });
+        setAnimatingHabits(prev => {
+          const next = new Set([...prev]);
+          next.delete(habitId);
+          return next;
+        });
+      }
+      return;
+    }
+
+    // Add fade animation only when completing (checking) a GOOD habit
+    if (type === 'good' && isCompleted && !wasCompleted) {
       // Haptic feedback for successful completion (Telegram native + navigator fallback)
       triggerHapticImpact('medium');
-      
+
       // Delay before starting fade animation:
       // - Today tab: 500ms to see checkmark + strikethrough before fading
       // - Other tabs: 200ms quick feedback
       const isTodayTab = activeTabRef.current === 'today';
       const animDelay = isTodayTab ? 500 : 200;
-      
+
       setTimeout(() => {
+        if (!isMountedRef.current) return;
         setAnimatingHabits(prev => new Set([...prev, habitId]));
-        
+
         // Remove from pendingHide and animating after animation completes
         const animDuration = isTodayTab ? 800 : 600;
         setTimeout(() => {
-          // Remove from animating first
+          if (!isMountedRef.current) return;
           setAnimatingHabits(prev => {
             const next = new Set([...prev]);
             next.delete(habitId);
             return next;
           });
-          // Then remove from pendingHide to trigger re-render
           setPendingHideHabits(prev => {
             const next = new Set([...prev]);
             next.delete(habitId);
@@ -437,9 +524,6 @@ function App() {
         }, animDuration);
       }, animDelay);
     }
-
-    // Show popup when completing a habit
-    // [REMOVED] - Logika popup penyelesaian dihapus
   };
 
   const handleDragStart = (e: React.DragEvent, habitId: string) => {
@@ -480,88 +564,70 @@ function App() {
 
   const confirmDeleteAllHabits = async () => {
     setIsDeleteAllDialogOpen(false);
-    await deleteAllHabits();
-    toast.success('Semua kebiasaan dihapus', {
-      description: 'Semua kebiasaan dan log telah dihapus.',
+    try {
+      await deleteAllHabits();
+      toast.success('Semua kebiasaan dihapus', {
+        description: 'Semua kebiasaan dan log telah dihapus.',
+      });
+    } catch (error) {
+      console.error('Error deleting all habits:', error);
+      toast.error('Gagal menghapus semua kebiasaan', {
+        description: 'Terjadi kesalahan saat menghapus data. Silakan coba lagi.',
+      });
+    }
+  };
+
+  // Sort helper by todayOrder
+  const sortByTodayOrder = (items: typeof activeHabits) => {
+    if (todayOrder.length === 0) return items;
+    return [...items].sort((a, b) => {
+      const indexA = todayOrder.indexOf(a.id);
+      const indexB = todayOrder.indexOf(b.id);
+      if (indexA === -1 && indexB === -1) return 0;
+      if (indexA === -1) return 1;
+      if (indexB === -1) return -1;
+      return indexA - indexB;
     });
   };
 
-  // Get ordered habits for Today tab (completed habits go to bottom)
+  // Get ordered habits for Today tab:
+  // - Habit baik yang selesai disembunyikan setelah animasi
+  // - Habit buruk tetap tampil dengan status "Terjadi" (tidak dianggap selesai)
   const todayHabits = (() => {
-    // Filter out completed habits (unless pending hide or animating)
     const visibleHabits = activeHabits.filter(h => {
-      const log = logs.find(l => l.habitId === h.id && l.date === selectedDate);
-      const isCompleted = log?.completed || false;
-      // Show if: not completed, OR pending hide, OR animating
+      if (h.type === 'bad') return true;
+      const isCompleted = getHabitLog(h.id, selectedDate);
       return !isCompleted || pendingHideHabits.has(h.id) || animatingHabits.has(h.id);
     });
-    
-    // Separate incomplete and completed habits
-    const incomplete = visibleHabits.filter(h => {
-      const log = logs.find(l => l.habitId === h.id && l.date === selectedDate);
-      return !log?.completed;
-    });
-    const completed = visibleHabits.filter(h => {
-      const log = logs.find(l => l.habitId === h.id && l.date === selectedDate);
-      return log?.completed;
-    });
-    
-    // Sort function by todayOrder
-    const sortByOrder = (habits: typeof activeHabits) => {
-      if (todayOrder.length === 0) return habits;
-      return [...habits].sort((a, b) => {
-        const indexA = todayOrder.indexOf(a.id);
-        const indexB = todayOrder.indexOf(b.id);
-        if (indexA === -1 && indexB === -1) return 0;
-        if (indexA === -1) return 1;
-        if (indexB === -1) return -1;
-        return indexA - indexB;
-      });
-    };
-    
-    // Return incomplete first, then completed at bottom
-    return [...sortByOrder(incomplete), ...sortByOrder(completed)];
+
+    const incomplete = visibleHabits.filter(h => !getHabitLog(h.id, selectedDate));
+    const completed = visibleHabits.filter(h => getHabitLog(h.id, selectedDate));
+
+    return [...sortByTodayOrder(incomplete), ...sortByTodayOrder(completed)];
   })();
 
-  // Get all habits for Good/Bad tabs (completed go to bottom)
+  // Get all habits for Good/Bad tabs (checked go to bottom)
   const allHabits = (() => {
-    // Sort function by todayOrder
-    const sortByOrder = (habits: typeof activeHabits) => {
-      if (todayOrder.length === 0) return habits;
-      return [...habits].sort((a, b) => {
-        const indexA = todayOrder.indexOf(a.id);
-        const indexB = todayOrder.indexOf(b.id);
-        if (indexA === -1 && indexB === -1) return 0;
-        if (indexA === -1) return 1;
-        if (indexB === -1) return -1;
-        return indexA - indexB;
-      });
-    };
+    const incomplete = activeHabits.filter(h => !getHabitLog(h.id, selectedDate));
+    const completed = activeHabits.filter(h => getHabitLog(h.id, selectedDate));
 
-    // Split by completion status
-    const incomplete = activeHabits.filter(h => {
-      const log = logs.find(l => l.habitId === h.id && l.date === selectedDate);
-      return !log?.completed;
-    });
-    const completed = activeHabits.filter(h => {
-      const log = logs.find(l => l.habitId === h.id && l.date === selectedDate);
-      return log?.completed;
-    });
-
-    // Return incomplete first, then completed at bottom
-    return [...sortByOrder(incomplete), ...sortByOrder(completed)];
+    return [...sortByTodayOrder(incomplete), ...sortByTodayOrder(completed)];
   })();
-  
-  // Today tab - only show incomplete habits
+
+  // Today tab
   const goodHabitsToday = todayHabits.filter(h => h.type === 'good');
   const badHabitsToday = todayHabits.filter(h => h.type === 'bad');
 
-  // Check if all habits are completed for today
-  const allHabitsCompleted = activeHabits.length > 0 && todayHabits.length === 0;
+  // AllDone hanya dipicu saat semua habit baik selesai (dan tidak ada animasi habit baik tersisa)
+  const allHabitsCompleted = dailyProgress.isAllGoodDone && goodHabitsToday.length === 0;
 
   // Good/Bad tabs - show all habits
   const goodHabitsAll = allHabits.filter(h => h.type === 'good');
   const badHabitsAll = allHabits.filter(h => h.type === 'bad');
+
+  const maxActiveGoodStreak = activeHabits
+    .filter(h => h.type === 'good')
+    .reduce((acc, h) => Math.max(acc, getHabitStats(h.id, todayStr).currentStreak), 0);
 
   if (!isLoaded) {
     return (
@@ -624,11 +690,11 @@ function App() {
         {activeTab === 'today' && (
           <DailyHero 
             userName={currentUser?.displayName || 'User'}
-            totalHabits={activeHabits.length}
-            completedCount={activeHabits.filter(h => getHabitLog(h.id, selectedDate)).length}
-            streak={activeHabits.reduce((acc, h) => Math.max(acc, getHabitStats(h.id).currentStreak), 0)}
-            goodCount={activeHabits.filter(h => h.type === 'good' && getHabitLog(h.id, selectedDate)).length}
-            badCount={activeHabits.filter(h => h.type === 'bad' && getHabitLog(h.id, selectedDate)).length}
+            totalHabits={dailyProgress.totalGoodHabits}
+            completedCount={dailyProgress.completedGoodCount}
+            streak={maxActiveGoodStreak}
+            goodCount={dailyProgress.completedGoodCount}
+            badCount={dailyProgress.occurredBadCount}
           />
         )}
 
@@ -643,7 +709,11 @@ function App() {
 
             {/* Today Tab */}
             <TabsContent value="today" className="space-y-4 mt-4 pb-32">
-            <DateSelector selectedDate={selectedDate} onDateChange={setSelectedDate} />
+            <DateSelector
+              selectedDate={selectedDate}
+              onDateChange={setSelectedDate}
+              todayStr={todayStr}
+            />
             
             {activeHabits.length === 0 ? (
               <Suspense fallback={null}>
@@ -658,7 +728,7 @@ function App() {
             ) : allHabitsCompleted ? (
               <Suspense fallback={null}>
                 <AllDoneState
-                  totalHabits={activeHabits.length}
+                  totalHabits={dailyProgress.totalGoodHabits}
                   onViewGoodHabits={() => setActiveTab('good')}
                   onViewBadHabits={() => setActiveTab('bad')}
                 />
@@ -677,12 +747,13 @@ function App() {
                           key={habit.id}
                           habit={habit}
                           isCompleted={getHabitLog(habit.id, selectedDate)}
-                          stats={getHabitStats(habit.id)}
-                          recentLogs={getRecentHabitLogs(habit.id)}
+                          stats={getHabitStats(habit.id, todayStr)}
+                          recentLogs={getRecentHabitLogs(habit.id, 7, todayStr)}
                           onToggle={() => handleToggleHabit(habit.id, habit.name, habit.type)}
-                          onUpdate={(updates) => updateHabit(habit.id, updates)}
+                          onUpdate={(updates) => handleUpdateHabit(habit.id, updates)}
                           onDelete={() => handleDeleteHabit(habit.id, habit.name)}
                           selectedDate={selectedDate}
+                          todayStr={todayStr}
                           isDraggable={true}
                           onDragStart={handleDragStart}
                           onDragOver={handleDragOver}
@@ -707,18 +778,19 @@ function App() {
                           key={habit.id}
                           habit={habit}
                           isCompleted={getHabitLog(habit.id, selectedDate)}
-                          stats={getHabitStats(habit.id)}
-                          recentLogs={getRecentHabitLogs(habit.id)}
+                          stats={getHabitStats(habit.id, todayStr)}
+                          recentLogs={getRecentHabitLogs(habit.id, 7, todayStr)}
                           onToggle={() => handleToggleHabit(habit.id, habit.name, habit.type)}
-                          onUpdate={(updates) => updateHabit(habit.id, updates)}
+                          onUpdate={(updates) => handleUpdateHabit(habit.id, updates)}
                           onDelete={() => handleDeleteHabit(habit.id, habit.name)}
                           selectedDate={selectedDate}
+                          todayStr={todayStr}
                           isDraggable={true}
                           onDragStart={handleDragStart}
                           onDragOver={handleDragOver}
                           onDrop={handleDrop}
-                          isAnimating={animatingHabits.has(habit.id)}
-                          hideAfterComplete={true}
+                          isAnimating={false}
+                          hideAfterComplete={false}
                         />
                       ))}
                     </div>
@@ -759,12 +831,13 @@ function App() {
                     key={habit.id}
                     habit={habit}
                     isCompleted={getHabitLog(habit.id, selectedDate)}
-                    stats={getHabitStats(habit.id)}
-                    recentLogs={getRecentHabitLogs(habit.id)}
+                    stats={getHabitStats(habit.id, todayStr)}
+                    recentLogs={getRecentHabitLogs(habit.id, 7, todayStr)}
                     onToggle={() => handleToggleHabit(habit.id, habit.name, habit.type)}
-                    onUpdate={(updates) => updateHabit(habit.id, updates)}
+                    onUpdate={(updates) => handleUpdateHabit(habit.id, updates)}
                     onDelete={() => handleDeleteHabit(habit.id, habit.name)}
                     selectedDate={selectedDate}
+                    todayStr={todayStr}
                     isAnimating={animatingHabits.has(habit.id)}
                   />
                 ))}
@@ -805,13 +878,14 @@ function App() {
                     key={habit.id}
                     habit={habit}
                     isCompleted={getHabitLog(habit.id, selectedDate)}
-                    stats={getHabitStats(habit.id)}
-                    recentLogs={getRecentHabitLogs(habit.id)}
+                    stats={getHabitStats(habit.id, todayStr)}
+                    recentLogs={getRecentHabitLogs(habit.id, 7, todayStr)}
                     onToggle={() => handleToggleHabit(habit.id, habit.name, habit.type)}
-                    onUpdate={(updates) => updateHabit(habit.id, updates)}
+                    onUpdate={(updates) => handleUpdateHabit(habit.id, updates)}
                     onDelete={() => handleDeleteHabit(habit.id, habit.name)}
                     selectedDate={selectedDate}
-                    isAnimating={animatingHabits.has(habit.id)}
+                    todayStr={todayStr}
+                    isAnimating={false}
                   />
                 ))}
               </div>
@@ -826,7 +900,12 @@ function App() {
         {activeTab === 'stats' && (
           <div className="space-y-6 pb-32">
             <Suspense fallback={<StatsSkeleton />}>
-              <StatsOverview habits={activeHabits} getHabitStats={getHabitStats} logs={logs} />
+              <StatsOverview
+                habits={activeHabits}
+                getHabitStats={getHabitStats}
+                logs={logs}
+                todayStr={todayStr}
+              />
             </Suspense>
 
             <Card className="p-5 relative">
@@ -835,6 +914,7 @@ function App() {
                 <GitHubCalendar 
                   key={calendarKey} 
                   data={contributionData}
+                  todayStr={todayStr}
                   onDayClick={(date) => setDayDetailPopup({ isOpen: true, date })}
                 />
               </Suspense>

@@ -30,12 +30,14 @@ export interface Translations {
     activeStreak: string;
     days: string;
     completionRate: string;
+    badOccurredHint: string;
   };
   habitCard: {
     done: string;
     undone: string;
     streak: string;
     totalDone: string;
+    totalOccurred: string;
     target: string;
     timesPerDay: string;
     addNote: string;
@@ -49,8 +51,21 @@ export interface Translations {
     delete: string;
     save: string;
     badHabitAvoided: string;
+    badHabitNotOccurred: string;
     badHabitDone: string;
     times: string;
+    nameRequired: string;
+    markDone: string;
+    markUndone: string;
+    markOccurred: string;
+    unmarkOccurred: string;
+    statusLabel: string;
+    statusExcellent: string;
+    statusGood: string;
+    statusNeedsWork: string;
+    statusControlled: string;
+    statusWatch: string;
+    statusHighRelapse: string;
   };
   addHabit: {
     addTitle: string;
@@ -75,9 +90,11 @@ export interface Translations {
     title: string;
     subtitle: string;
     totalHabits: string;
+    totalCompleted: string;
     completionRate: string;
     activeStreak: string;
     bestStreak: string;
+    longestStreak: string;
     activityHeatmap: string;
     activityChart: string;
     performanceSummary: string;
@@ -90,10 +107,15 @@ export interface Translations {
     last30DaysSummary: string;
     positiveTrend: string;
     needsAttention: string;
+    occurrenceRate: string;
+    badHabitFrequent: string;
+    badHabitControlled: string;
     overallAverage: string;
+    goodHabitsAvgNote: string;
     streakDetails: string;
     streakRecordDesc: string;
     highestStreak: string;
+    badStreakHint: string;
     noActiveStreak: string;
     good: string;
     bad: string;
@@ -236,12 +258,14 @@ export const translations: Record<Language, Translations> = {
       activeStreak: 'Streak Aktif',
       days: 'hari',
       completionRate: 'Penyelesaian',
+      badOccurredHint: 'Jumlah kebiasaan buruk yang terjadi',
     },
     habitCard: {
       done: 'Selesai',
       undone: 'Belum',
       streak: 'Streak',
       totalDone: 'Total Selesai',
+      totalOccurred: 'Total Terjadi',
       target: 'Target',
       timesPerDay: 'x / hari',
       addNote: 'Tambah Catatan',
@@ -255,8 +279,21 @@ export const translations: Record<Language, Translations> = {
       delete: 'Hapus',
       save: 'Simpan',
       badHabitAvoided: 'Berhasil Dihindari',
+      badHabitNotOccurred: 'Tidak terjadi',
       badHabitDone: 'Terjadi',
       times: 'kali',
+      nameRequired: 'Nama kebiasaan tidak boleh kosong.',
+      markDone: 'Tandai selesai',
+      markUndone: 'Tandai belum selesai',
+      markOccurred: 'Catat terjadi',
+      unmarkOccurred: 'Hapus catatan terjadi',
+      statusLabel: 'Status',
+      statusExcellent: 'Sangat Baik',
+      statusGood: 'Baik',
+      statusNeedsWork: 'Perlu Usaha',
+      statusControlled: 'Terkendali',
+      statusWatch: 'Perlu Waspada',
+      statusHighRelapse: 'Sering Terjadi',
     },
     addHabit: {
       addTitle: 'Tambah Kebiasaan Baru',
@@ -281,9 +318,11 @@ export const translations: Record<Language, Translations> = {
       title: 'Statistik & Progres',
       subtitle: 'Pantau konsistensi dan pencapaian kebiasaan kamu',
       totalHabits: 'Total Habit',
+      totalCompleted: 'Total Selesai',
       completionRate: 'Rate Penyelesaian',
       activeStreak: 'Streak Aktif',
       bestStreak: 'Streak Tertinggi',
+      longestStreak: 'Streak Terpanjang',
       activityHeatmap: 'Kalender Aktivitas 365 Hari',
       activityChart: 'Grafik Aktivitas',
       performanceSummary: 'Ringkasan Performa',
@@ -296,10 +335,15 @@ export const translations: Record<Language, Translations> = {
       last30DaysSummary: 'Ringkasan performa 30 hari terakhir',
       positiveTrend: 'Trend Positif',
       needsAttention: 'Perlu Perhatian',
+      occurrenceRate: 'Tingkat Kejadian',
+      badHabitFrequent: 'Habit Buruk Sering Terjadi',
+      badHabitControlled: 'Habit Buruk Terkendali',
       overallAverage: 'Rata-rata Keseluruhan',
+      goodHabitsAvgNote: 'Hanya dihitung dari habit baik',
       streakDetails: 'Detail Streak',
       streakRecordDesc: 'Rekor konsistensi kebiasaanmu',
       highestStreak: 'Streak Tertinggi',
+      badStreakHint: 'hari terjadi beruntun',
       noActiveStreak: 'Belum ada streak aktif',
       good: 'baik',
       bad: 'buruk',
@@ -440,12 +484,14 @@ export const translations: Record<Language, Translations> = {
       activeStreak: 'Active Streak',
       days: 'days',
       completionRate: 'Completion',
+      badOccurredHint: 'Number of bad habits that occurred',
     },
     habitCard: {
       done: 'Done',
       undone: 'Pending',
       streak: 'Streak',
       totalDone: 'Total Done',
+      totalOccurred: 'Total Occurred',
       target: 'Target',
       timesPerDay: 'x / day',
       addNote: 'Add Note',
@@ -459,8 +505,21 @@ export const translations: Record<Language, Translations> = {
       delete: 'Delete',
       save: 'Save',
       badHabitAvoided: 'Successfully Avoided',
+      badHabitNotOccurred: 'Did not occur',
       badHabitDone: 'Occurred',
       times: 'times',
+      nameRequired: 'Habit name cannot be empty.',
+      markDone: 'Mark as done',
+      markUndone: 'Mark as not done',
+      markOccurred: 'Log occurrence',
+      unmarkOccurred: 'Remove occurrence',
+      statusLabel: 'Status',
+      statusExcellent: 'Excellent',
+      statusGood: 'Good',
+      statusNeedsWork: 'Needs work',
+      statusControlled: 'Controlled',
+      statusWatch: 'Watch out',
+      statusHighRelapse: 'Frequent',
     },
     addHabit: {
       addTitle: 'Add New Habit',
@@ -485,9 +544,11 @@ export const translations: Record<Language, Translations> = {
       title: 'Statistics & Progress',
       subtitle: 'Track your consistency and habit milestones',
       totalHabits: 'Total Habits',
+      totalCompleted: 'Total Completed',
       completionRate: 'Completion Rate',
       activeStreak: 'Active Streak',
       bestStreak: 'Highest Streak',
+      longestStreak: 'Longest Streak',
       activityHeatmap: '365-Day Activity Heatmap',
       activityChart: 'Activity Chart',
       performanceSummary: 'Performance Summary',
@@ -500,10 +561,15 @@ export const translations: Record<Language, Translations> = {
       last30DaysSummary: 'Performance summary for the last 30 days',
       positiveTrend: 'Positive Trend',
       needsAttention: 'Needs Attention',
+      occurrenceRate: 'Occurrence Rate',
+      badHabitFrequent: 'Frequent Bad Habits',
+      badHabitControlled: 'Controlled Bad Habits',
       overallAverage: 'Overall Average',
+      goodHabitsAvgNote: 'Calculated from good habits only',
       streakDetails: 'Streak Details',
       streakRecordDesc: 'Your habit consistency records',
       highestStreak: 'Highest Streak',
+      badStreakHint: 'consecutive days occurred',
       noActiveStreak: 'No active streak yet',
       good: 'good',
       bad: 'bad',

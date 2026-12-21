@@ -2,10 +2,10 @@ import confetti from 'canvas-confetti';
 
 export const useConfetti = () => {
   const triggerConfetti = (isGood: boolean = true) => {
-    // Different colors for good vs bad habits
-    const colors = isGood 
-      ? ['#10b981', '#34d399', '#059669', '#6ee7b7'] // Emerald/green shades
-      : ['#f43f5e', '#fb7185', '#e11d48', '#fda4af']; // Rose/red shades
+    // Jangan pernah memicu confetti untuk habit buruk (centang = kejadian/relapse)
+    if (!isGood) return;
+
+    const colors = ['#10b981', '#34d399', '#059669', '#6ee7b7']; // Emerald/green shades
 
     const defaults = {
       spread: 360,

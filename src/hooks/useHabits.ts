@@ -3,11 +3,19 @@ import type { Habit, HabitType, HabitLog, HabitStats, DayActivityDetail } from '
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/hooks/useAuth';
 import { getUserCacheKeys } from '@/lib/user-cache';
+import { addLocalDays, todayLocalStr } from '@/lib/date';
+import {
+  DELETE_BATCH_LIMIT,
+  calculateHabitStats,
+  chunkArray,
+  rollbackHabitLog,
+  upsertHabitLog,
+} from '@/lib/habit-stats';
+import { toast } from 'sonner';
 import {
   collection,
   doc,
   setDoc,
-  deleteDoc,
   onSnapshot,
   query,
   where,
@@ -19,21 +27,26 @@ import {
 } from 'firebase/firestore';
 
 // Dummy data for dev mode
-const DEV_HABITS: Habit[] = [
-  { id: 'dev-1', name: 'Minum Air 2L', type: 'good', createdAt: new Date().toISOString(), archived: false },
-  { id: 'dev-2', name: 'Olahraga 30 Menit', type: 'good', createdAt: new Date().toISOString(), archived: false },
-  { id: 'dev-3', name: 'Baca Buku 10 Halaman', type: 'good', createdAt: new Date().toISOString(), archived: false },
-  { id: 'dev-4', name: 'Begadang', type: 'bad', createdAt: new Date().toISOString(), archived: false },
-  { id: 'dev-5', name: 'Scroll Sosmed Berlebihan', type: 'bad', createdAt: new Date().toISOString(), archived: false },
-];
+function createDevHabits(): Habit[] {
+  const createdAt = new Date().toISOString();
+  return [
+    { id: 'dev-1', name: 'Minum Air 2L', type: 'good', createdAt, archived: false },
+    { id: 'dev-2', name: 'Olahraga 30 Menit', type: 'good', createdAt, archived: false },
+    { id: 'dev-3', name: 'Baca Buku 10 Halaman', type: 'good', createdAt, archived: false },
+    { id: 'dev-4', name: 'Begadang', type: 'bad', createdAt, archived: false },
+    { id: 'dev-5', name: 'Scroll Sosmed Berlebihan', type: 'bad', createdAt, archived: false },
+  ];
+}
 
-const DEV_LOGS: HabitLog[] = [
-  { habitId: 'dev-1', date: new Date().toISOString().split('T')[0], completed: true },
-  { habitId: 'dev-2', date: new Date().toISOString().split('T')[0], completed: false },
-  { habitId: 'dev-3', date: new Date().toISOString().split('T')[0], completed: true },
-  { habitId: 'dev-4', date: new Date().toISOString().split('T')[0], completed: false },
-  { habitId: 'dev-5', date: new Date().toISOString().split('T')[0], completed: true },
-];
+function createDevLogs(today: string = todayLocalStr()): HabitLog[] {
+  return [
+    { habitId: 'dev-1', date: today, completed: true },
+    { habitId: 'dev-2', date: today, completed: false },
+    { habitId: 'dev-3', date: today, completed: true },
+    { habitId: 'dev-4', date: today, completed: false },
+    { habitId: 'dev-5', date: today, completed: true },
+  ];
+}
 
 interface HabitsCacheState {
   ownerKey: string;
@@ -68,7 +81,7 @@ function getInitialHabitsState(
   isDevMode: boolean,
 ): HabitsCacheState {
   if (isDevMode) {
-    return { ownerKey: 'dev', habits: DEV_HABITS, logs: DEV_LOGS, isLoaded: true };
+    return { ownerKey: 'dev', habits: createDevHabits(), logs: createDevLogs(), isLoaded: true };
   }
   if (!userId || isPreviewMode) {
     return { ownerKey: 'guest', habits: [], logs: [], isLoaded: true };
@@ -112,9 +125,10 @@ export function useHabits() {
     }));
   }, []);
 
-  // Refs to avoid stale closures in snapshot callbacks
+  // Refs to avoid stale closures in snapshot callbacks and optimistic updates
   const habitsRef = useRef<Habit[]>(habits);
   const logsRef = useRef<HabitLog[]>(logs);
+  const currentOwnerKeyRef = useRef<string>(currentOwnerKey);
 
   useEffect(() => {
     habitsRef.current = habits;
@@ -123,6 +137,10 @@ export function useHabits() {
   useEffect(() => {
     logsRef.current = logs;
   }, [logs]);
+
+  useEffect(() => {
+    currentOwnerKeyRef.current = currentOwnerKey;
+  }, [currentOwnerKey]);
 
   const persistCache = useCallback((nextHabits: Habit[], nextLogs: HabitLog[], targetUid?: string) => {
     if (!targetUid || typeof window === 'undefined') return;
@@ -143,8 +161,8 @@ export function useHabits() {
     logsRef.current = [];
 
     if (isDevMode) {
-      habitsRef.current = DEV_HABITS;
-      logsRef.current = DEV_LOGS;
+      habitsRef.current = createDevHabits();
+      logsRef.current = createDevLogs();
       return;
     }
 
@@ -291,28 +309,47 @@ export function useHabits() {
 
   const deleteHabit = useCallback(async (id: string) => {
     if (isPreviewMode || isDevMode) {
-      setHabits(prev => prev.filter(h => h.id !== id));
-      setLogs(prev => prev.filter(log => log.habitId !== id));
+      setHabits(prev => {
+        const next = prev.filter(h => h.id !== id);
+        habitsRef.current = next;
+        return next;
+      });
+      setLogs(prev => {
+        const next = prev.filter(log => log.habitId !== id);
+        logsRef.current = next;
+        return next;
+      });
       return;
     }
 
     if (!user) throw new Error('User not authenticated');
 
-    // Delete habit
-    await deleteDoc(doc(db, 'habits', id));
-
-    // Delete all logs for this habit
-    const habitLogs = logs.filter(log => log.habitId === id);
-    const batch = writeBatch(db);
-    habitLogs.forEach(log => {
+    // Dedupe log refs dan letakkan dokumen habit di akhir agar tidak meninggalkan log yatim jika chunk gagal
+    const uniqueLogIds = new Set<string>();
+    const refsToDelete = [];
+    for (const log of logsRef.current) {
+      if (log.habitId !== id) continue;
       const logId = `${log.habitId}_${log.date}`;
-      batch.delete(doc(db, 'logs', logId));
-    });
-    await batch.commit();
-  }, [user, logs, isPreviewMode, isDevMode, setHabits, setLogs]);
+      if (uniqueLogIds.has(logId)) continue;
+      uniqueLogIds.add(logId);
+      refsToDelete.push(doc(db, 'logs', logId));
+    }
+    refsToDelete.push(doc(db, 'habits', id));
+
+    const chunks = chunkArray(refsToDelete, DELETE_BATCH_LIMIT);
+    for (const chunk of chunks) {
+      const batch = writeBatch(db);
+      chunk.forEach(ref => batch.delete(ref));
+      await batch.commit();
+    }
+  }, [user, isPreviewMode, isDevMode, setHabits, setLogs]);
 
   const deleteAllHabits = useCallback(async () => {
+    const ownerKeyAtStart = currentOwnerKey;
+
     if (isPreviewMode || isDevMode) {
+      habitsRef.current = [];
+      logsRef.current = [];
       setHabits([]);
       setLogs([]);
       return;
@@ -320,25 +357,39 @@ export function useHabits() {
 
     if (!user) throw new Error('User not authenticated');
 
-    const batch = writeBatch(db);
+    // Hapus semua log dulu, baru dokumen habit di akhir, per chunk <= 450 operasi
+    const uniqueLogIds = new Set<string>();
+    const uniqueHabitIds = new Set<string>();
+    const refsToDelete = [];
 
-    // Delete all habits
-    habits.forEach(habit => {
-      batch.delete(doc(db, 'habits', habit.id));
-    });
-
-    // Delete all logs
-    logs.forEach(log => {
+    for (const log of logsRef.current) {
       const logId = `${log.habitId}_${log.date}`;
-      batch.delete(doc(db, 'logs', logId));
-    });
+      if (uniqueLogIds.has(logId)) continue;
+      uniqueLogIds.add(logId);
+      refsToDelete.push(doc(db, 'logs', logId));
+    }
 
-    await batch.commit();
+    for (const habit of habitsRef.current) {
+      if (uniqueHabitIds.has(habit.id)) continue;
+      uniqueHabitIds.add(habit.id);
+      refsToDelete.push(doc(db, 'habits', habit.id));
+    }
 
-    // Optimistic update
-    setHabits([]);
-    setLogs([]);
-  }, [user, habits, logs, isPreviewMode, isDevMode, setHabits, setLogs]);
+    const chunks = chunkArray(refsToDelete, DELETE_BATCH_LIMIT);
+    for (const chunk of chunks) {
+      const batch = writeBatch(db);
+      chunk.forEach(ref => batch.delete(ref));
+      await batch.commit();
+    }
+
+    if (currentOwnerKeyRef.current === ownerKeyAtStart) {
+      habitsRef.current = [];
+      logsRef.current = [];
+      setCacheState(prev =>
+        prev.ownerKey === ownerKeyAtStart ? { ...prev, habits: [], logs: [] } : prev,
+      );
+    }
+  }, [user, currentOwnerKey, isPreviewMode, isDevMode, setHabits, setLogs]);
 
   const archiveHabit = useCallback(async (id: string) => {
     if (isPreviewMode || isDevMode) {
@@ -365,39 +416,74 @@ export function useHabits() {
   }, [user, isPreviewMode, isDevMode, setHabits]);
 
   const toggleHabitLog = useCallback(async (habitId: string, date: string): Promise<boolean> => {
-    const existingLog = logs.find(log => log.habitId === habitId && log.date === date);
+    const ownerKeyAtStart = currentOwnerKey;
+
+    if (!isPreviewMode && !isDevMode && !user) {
+      toast.error('Gagal menyimpan perubahan kebiasaan', {
+        description: 'Sesi akun tidak ditemukan. Silakan masuk kembali.',
+      });
+      throw new Error('User not authenticated');
+    }
+
+    // Baca dari logsRef terbaru (bukan closure stale)
+    const existingLog = logsRef.current.find(log => log.habitId === habitId && log.date === date);
+    const hadPrevious = existingLog !== undefined;
+    const previousCompleted = existingLog?.completed ?? false;
     const newCompleted = existingLog ? !existingLog.completed : true;
 
-    // OPTIMISTIC UPDATE: Update local state immediately for responsive UI
-    setLogs(prevLogs => {
-      const existingIndex = prevLogs.findIndex(l => l.habitId === habitId && l.date === date);
-      if (existingIndex >= 0) {
-        // Update existing log
-        return prevLogs.map((log, i) =>
-          i === existingIndex ? { ...log, completed: newCompleted } : log
-        );
-      } else {
-        // Add new log
-        return [...prevLogs, { habitId, date, completed: newCompleted }];
-      }
-    });
+    // Optimistic update ke ref dan state secara sinkron
+    logsRef.current = upsertHabitLog(logsRef.current, habitId, date, newCompleted);
+    setCacheState(prev =>
+      prev.ownerKey === ownerKeyAtStart
+        ? { ...prev, logs: upsertHabitLog(prev.logs, habitId, date, newCompleted) }
+        : prev,
+    );
 
     if (isPreviewMode || isDevMode) {
       return newCompleted;
     }
 
-    if (!user) throw new Error('User not authenticated');
-
     const logId = `${habitId}_${date}`;
-    await setDoc(doc(db, 'logs', logId), {
-      habitId,
-      date,
-      completed: newCompleted,
-      userId: user.uid,
-    });
-
-    return newCompleted;
-  }, [user, logs, isPreviewMode, isDevMode, setLogs]);
+    try {
+      await setDoc(doc(db, 'logs', logId), {
+        habitId,
+        date,
+        completed: newCompleted,
+        userId: user!.uid,
+      });
+      return newCompleted;
+    } catch (error) {
+      console.error('Error toggling habit log:', error);
+      // Rollback hanya entri (habitId, date) terkait jika masih di akun yang sama
+      if (currentOwnerKeyRef.current === ownerKeyAtStart) {
+        logsRef.current = rollbackHabitLog(
+          logsRef.current,
+          habitId,
+          date,
+          hadPrevious,
+          previousCompleted,
+        );
+        setCacheState(prev =>
+          prev.ownerKey === ownerKeyAtStart
+            ? {
+                ...prev,
+                logs: rollbackHabitLog(
+                  prev.logs,
+                  habitId,
+                  date,
+                  hadPrevious,
+                  previousCompleted,
+                ),
+              }
+            : prev,
+        );
+      }
+      toast.error('Gagal menyimpan perubahan kebiasaan', {
+        description: 'Perubahan dibatalkan. Periksa koneksi lalu coba lagi.',
+      });
+      throw error;
+    }
+  }, [user, currentOwnerKey, isPreviewMode, isDevMode]);
 
   const setHabitLog = useCallback(async (habitId: string, date: string, completed: boolean) => {
     if (isPreviewMode || isDevMode) {
@@ -430,111 +516,28 @@ export function useHabits() {
     return log?.completed || false;
   }, [logs]);
 
-  const getRecentHabitLogs = useCallback((habitId: string, days: number = 7): { date: string; completed: boolean }[] => {
-    const recent = [];
-    const today = new Date();
-    
-    // Create an array of the last N days (from oldest to newest)
+  const getRecentHabitLogs = useCallback((
+    habitId: string,
+    days: number = 7,
+    todayStr: string = todayLocalStr(),
+  ): { date: string; completed: boolean }[] => {
+    const recent: { date: string; completed: boolean }[] = [];
+
+    // Create an array of the last N days (from oldest to newest) using local dates
     for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i);
-      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      
-      const log = logs.find(l => l.habitId === habitId && l.date === dateStr);
-      recent.push({ date: dateStr, completed: log?.completed || false });
+      const dateStr = addLocalDays(todayStr, -i);
+      const completed = logs.some(l => l.habitId === habitId && l.date === dateStr && l.completed);
+      recent.push({ date: dateStr, completed });
     }
     return recent;
   }, [logs]);
 
-  const getHabitStats = useCallback((habitId: string): HabitStats => {
-    const habitLogs = logs.filter(log => log.habitId === habitId && log.completed);
+  const getHabitStats = useCallback((
+    habitId: string,
+    todayStr: string = todayLocalStr(),
+  ): HabitStats => {
     const habit = habits.find(h => h.id === habitId);
-    
-    if (!habit || habitLogs.length === 0) {
-      return {
-        habitId,
-        currentStreak: 0,
-        longestStreak: 0,
-        totalCompleted: 0,
-        completionRate: 0,
-      };
-    }
-
-    // Sort logs by date
-    const sortedDates = habitLogs
-      .map(log => log.date)
-      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
-
-    // Calculate current streak
-    let currentStreak = 0;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    
-    // Check if completed today or yesterday
-    const lastCompletedDate = sortedDates[0];
-    const lastDate = new Date(lastCompletedDate);
-    lastDate.setHours(0, 0, 0, 0);
-    
-    const diffDays = Math.floor((today.getTime() - lastDate.getTime()) / (1000 * 60 * 60 * 24));
-    
-    if (diffDays <= 1) {
-      currentStreak = 1;
-      for (let i = 1; i < sortedDates.length; i++) {
-        const prevDate = new Date(sortedDates[i - 1]);
-        const currDate = new Date(sortedDates[i]);
-        prevDate.setHours(0, 0, 0, 0);
-        currDate.setHours(0, 0, 0, 0);
-        
-        const dayDiff = Math.floor((prevDate.getTime() - currDate.getTime()) / (1000 * 60 * 60 * 24));
-        if (dayDiff === 1) {
-          currentStreak++;
-        } else {
-          break;
-        }
-      }
-    }
-
-    // Calculate longest streak
-    let longestStreak = 0;
-    let tempStreak = 1;
-    const allDates = [...new Set(sortedDates)].sort();
-    
-    for (let i = 1; i < allDates.length; i++) {
-      const prevDate = new Date(allDates[i - 1]);
-      const currDate = new Date(allDates[i]);
-      prevDate.setHours(0, 0, 0, 0);
-      currDate.setHours(0, 0, 0, 0);
-      
-      const dayDiff = Math.floor((currDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60 * 24));
-      if (dayDiff === 1) {
-        tempStreak++;
-      } else {
-        longestStreak = Math.max(longestStreak, tempStreak);
-        tempStreak = 1;
-      }
-    }
-    longestStreak = Math.max(longestStreak, tempStreak);
-
-    // Calculate completion rate (last 30 days)
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const daysSinceCreation = Math.max(1, Math.floor((today.getTime() - new Date(habit.createdAt).getTime()) / (1000 * 60 * 60 * 24)));
-    const relevantDays = Math.min(30, daysSinceCreation);
-    
-    const completedInPeriod = habitLogs.filter(log => {
-      const logDate = new Date(log.date);
-      return logDate >= thirtyDaysAgo;
-    }).length;
-    
-    const completionRate = relevantDays > 0 ? Math.round((completedInPeriod / relevantDays) * 100) : 0;
-
-    return {
-      habitId,
-      currentStreak,
-      longestStreak,
-      totalCompleted: habitLogs.length,
-      completionRate,
-    };
+    return calculateHabitStats(habit, logs, todayStr);
   }, [logs, habits]);
 
   const getAllLogsForDate = useCallback((date: string): Map<string, boolean> => {
@@ -546,20 +549,15 @@ export function useHabits() {
   }, [logs]);
 
   const getDayDetail = useCallback((date: string): DayActivityDetail => {
-    const dayLogs = logs.filter(log => log.date === date && log.completed);
+    const completedHabitIds = new Set(
+      logs.filter(log => log.date === date && log.completed).map(log => log.habitId),
+    );
     const goodHabitsList = habits.filter(h => h.type === 'good' && !h.archived);
     const badHabitsList = habits.filter(h => h.type === 'bad' && !h.archived);
-    
-    const goodCompleted = dayLogs.filter(log => {
-      const habit = habits.find(h => h.id === log.habitId);
-      return habit?.type === 'good';
-    }).length;
-    
-    const badCompleted = dayLogs.filter(log => {
-      const habit = habits.find(h => h.id === log.habitId);
-      return habit?.type === 'bad';
-    }).length;
-    
+
+    const goodCompleted = goodHabitsList.filter(h => completedHabitIds.has(h.id)).length;
+    const badCompleted = badHabitsList.filter(h => completedHabitIds.has(h.id)).length;
+
     return {
       goodCompleted,
       goodTotal: goodHabitsList.length,
@@ -570,26 +568,21 @@ export function useHabits() {
   }, [logs, habits]);
 
   const getActivityLevel = useCallback((date: string): number => {
-    const dayLogs = logs.filter(log => log.date === date && log.completed);
-    const goodHabits = habits.filter(h => h.type === 'good' && !h.archived).length;
-    const badHabits = habits.filter(h => h.type === 'bad' && !h.archived).length;
-    
-    if (goodHabits + badHabits === 0) return 0;
-    
-    const goodCompleted = dayLogs.filter(log => {
-      const habit = habits.find(h => h.id === log.habitId);
-      return habit?.type === 'good';
-    }).length;
-    
-    const badCompleted = dayLogs.filter(log => {
-      const habit = habits.find(h => h.id === log.habitId);
-      return habit?.type === 'bad';
-    }).length;
-    
+    const completedHabitIds = new Set(
+      logs.filter(log => log.date === date && log.completed).map(log => log.habitId),
+    );
+    const goodHabitsList = habits.filter(h => h.type === 'good' && !h.archived);
+    const badHabitsList = habits.filter(h => h.type === 'bad' && !h.archived);
+
+    const maxScore = goodHabitsList.length + badHabitsList.length;
+    if (maxScore === 0) return 0;
+
+    const goodCompleted = goodHabitsList.filter(h => completedHabitIds.has(h.id)).length;
+    const badCompleted = badHabitsList.filter(h => completedHabitIds.has(h.id)).length;
+
     // Calculate net score: good habits add, bad habits subtract
     const netScore = goodCompleted - badCompleted;
-    const maxScore = goodHabits + badHabits;
-    
+
     // Normalize to 0-4 scale
     if (netScore <= 0) return 0;
     const ratio = netScore / maxScore;
