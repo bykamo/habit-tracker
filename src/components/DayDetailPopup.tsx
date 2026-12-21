@@ -2,9 +2,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { XCircle, CheckCircle2 } from 'lucide-react';
 import { GoodHabitIcon } from '@/components/icons/GoodHabitIcon';
 import { BadHabitIcon } from '@/components/icons/BadHabitIcon';
-import { format, parseISO } from 'date-fns';
+import { format } from 'date-fns';
 import { id, enUS } from 'date-fns/locale';
 import { useLanguage } from '@/context/language-context';
+import { parseLocalDate } from '@/lib/date';
 
 interface DayDetail {
   date: string;
@@ -32,7 +33,7 @@ export function DayDetailPopup({ isOpen, onClose, detail }: DayDetailPopupProps)
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-center">
-            {format(parseISO(detail.date), 'EEEE, d MMMM yyyy', { locale: dateLocale })}
+            {format(parseLocalDate(detail.date), 'EEEE, d MMMM yyyy', { locale: dateLocale })}
           </DialogTitle>
         </DialogHeader>
 
@@ -113,11 +114,16 @@ export function DayDetailPopup({ isOpen, onClose, detail }: DayDetailPopupProps)
                     <span className={habit.completed ? 'text-rose-700' : 'text-muted-foreground'}>
                       {habit.name}
                     </span>
-                    {habit.completed ? (
-                      <CheckCircle2 className="h-4 w-4 text-rose-500" />
-                    ) : (
-                      <XCircle className="h-4 w-4 text-muted-foreground" />
-                    )}
+                    <span className="flex items-center gap-1.5 text-xs">
+                      <span className={habit.completed ? 'text-rose-600 font-medium' : 'text-muted-foreground'}>
+                        {habit.completed ? t('habitCard.badHabitDone') : t('habitCard.badHabitNotOccurred')}
+                      </span>
+                      {habit.completed ? (
+                        <CheckCircle2 className="h-4 w-4 text-rose-500" />
+                      ) : (
+                        <XCircle className="h-4 w-4 text-muted-foreground" />
+                      )}
+                    </span>
                   </div>
                 ))}
               </div>

@@ -187,7 +187,11 @@ export const DailyHero = ({ userName, totalHabits, completedCount, streak, goodC
                 </motion.span>
               </motion.div>
 
-              <motion.div variants={itemVariants} className="flex flex-col items-center justify-center px-1 text-center">
+              <motion.div
+                variants={itemVariants}
+                className="flex flex-col items-center justify-center px-1 text-center"
+                title={t('hero.badOccurredHint')}
+              >
                 <span className="text-[10px] font-bold text-rose-600/80 dark:text-rose-400/80 uppercase tracking-wider mb-1 flex items-center gap-1">
                   <AlertCircle className="h-3 w-3 text-rose-500 shrink-0" />
                   {t('tabs.bad')}

@@ -11,17 +11,21 @@ import { TrendingUp, Flame } from 'lucide-react';
 import { Odometer } from '@/components/ui/odometer';
 import type { Habit, HabitStats, HabitLog } from '@/types/habit';
 import { useLanguage } from '@/context/language-context';
+import { todayLocalStr } from '@/lib/date';
+import { calculateHabitTrend } from '@/lib/habit-stats';
 
 interface StatsOverviewProps {
   habits: Habit[];
-  getHabitStats: (habitId: string) => HabitStats;
+  getHabitStats: (habitId: string, todayStr?: string) => HabitStats;
   logs: HabitLog[];
+  todayStr?: string;
 }
 
-export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProps) {
+export function StatsOverview({ habits, getHabitStats, logs, todayStr }: StatsOverviewProps) {
   const { t } = useLanguage();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isStreakDialogOpen, setIsStreakDialogOpen] = useState(false);
+  const effectiveToday = todayStr ?? todayLocalStr();
 
   const stats = useMemo(() => {
     const goodHabits = habits.filter(h => h.type === 'good');
@@ -29,26 +33,26 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
 
     let totalGoodStreak = 0;
     let maxGoodStreak = 0;
+    let maxGoodLongestStreak = 0;
     let totalGoodCompleted = 0;
     let goodCompletionRate = 0;
 
     let totalBadStreak = 0;
-    let maxBadStreak = 0;
     let totalBadCompleted = 0;
     let badCompletionRate = 0;
 
     goodHabits.forEach(habit => {
-      const habitStats = getHabitStats(habit.id);
+      const habitStats = getHabitStats(habit.id, effectiveToday);
       totalGoodStreak += habitStats.currentStreak;
       maxGoodStreak = Math.max(maxGoodStreak, habitStats.currentStreak);
+      maxGoodLongestStreak = Math.max(maxGoodLongestStreak, habitStats.longestStreak);
       totalGoodCompleted += habitStats.totalCompleted;
       goodCompletionRate += habitStats.completionRate;
     });
 
     badHabits.forEach(habit => {
-      const habitStats = getHabitStats(habit.id);
+      const habitStats = getHabitStats(habit.id, effectiveToday);
       totalBadStreak += habitStats.currentStreak;
-      maxBadStreak = Math.max(maxBadStreak, habitStats.currentStreak);
       totalBadCompleted += habitStats.totalCompleted;
       badCompletionRate += habitStats.completionRate;
     });
@@ -66,81 +70,56 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
       badHabitsCount: badHabits.length,
       avgGoodStreak: goodHabits.length > 0 ? Math.round(totalGoodStreak / goodHabits.length) : 0,
       maxGoodStreak,
+      maxGoodLongestStreak,
       totalGoodCompleted,
       avgGoodCompletionRate,
       avgBadStreak: badHabits.length > 0 ? Math.round(totalBadStreak / badHabits.length) : 0,
       totalBadCompleted,
       avgBadCompletionRate,
     };
-  }, [habits, getHabitStats]);
+  }, [habits, getHabitStats, effectiveToday]);
 
   const habitDetails = useMemo(() => {
-    const today = new Date();
-    const thirtyDaysAgo = new Date(today);
-    thirtyDaysAgo.setDate(today.getDate() - 30);
-
-    const fifteenDaysAgo = new Date(today);
-    fifteenDaysAgo.setDate(today.getDate() - 15);
-
     const goodHabits = habits.filter(h => h.type === 'good');
     const badHabits = habits.filter(h => h.type === 'bad');
 
-    const calculateTrend = (habitId: string) => {
-      const habitLogs = logs.filter(l => l.habitId === habitId && new Date(l.date) >= thirtyDaysAgo);
-
-      const firstHalfLogs = habitLogs.filter(l => new Date(l.date) < fifteenDaysAgo);
-      const secondHalfLogs = habitLogs.filter(l => new Date(l.date) >= fifteenDaysAgo);
-
-      const firstHalfRate = firstHalfLogs.length > 0
-        ? firstHalfLogs.filter(l => l.completed).length / 15 * 100
-        : 0;
-      const secondHalfRate = secondHalfLogs.length > 0
-        ? secondHalfLogs.filter(l => l.completed).length / 15 * 100
-        : 0;
-
-      return {
-        firstHalfRate: Math.round(firstHalfRate),
-        secondHalfRate: Math.round(secondHalfRate),
-        diff: Math.round(secondHalfRate - firstHalfRate),
-      };
-    };
-
     const goodWithTrends = goodHabits.map(h => ({
       ...h,
-      stats: getHabitStats(h.id),
-      trend: calculateTrend(h.id),
+      stats: getHabitStats(h.id, effectiveToday),
+      trend: calculateHabitTrend(h, logs, effectiveToday),
     }));
 
     const badWithTrends = badHabits.map(h => ({
       ...h,
-      stats: getHabitStats(h.id),
-      trend: calculateTrend(h.id),
+      stats: getHabitStats(h.id, effectiveToday),
+      trend: calculateHabitTrend(h, logs, effectiveToday),
     }));
 
+    // Semantik habit buruk: completed:true = kejadian/relapse
     return {
       goodRunning: goodWithTrends.filter(h => h.trend.secondHalfRate >= 50),
       goodStopped: goodWithTrends.filter(h => h.trend.secondHalfRate < 50),
-      badAvoided: badWithTrends.filter(h => h.trend.secondHalfRate >= 50),
-      badOccurred: badWithTrends.filter(h => h.trend.secondHalfRate < 50),
+      badOccurred: badWithTrends.filter(h => h.trend.secondHalfRate >= 50),
+      badAvoided: badWithTrends.filter(h => h.trend.secondHalfRate < 50),
     };
-  }, [habits, logs, getHabitStats]);
+  }, [habits, logs, getHabitStats, effectiveToday]);
 
   const streakDetails = useMemo(() => {
     const goodHabits = habits.filter(h => h.type === 'good').map(h => ({
       ...h,
-      stats: getHabitStats(h.id),
+      stats: getHabitStats(h.id, effectiveToday),
     })).sort((a, b) => b.stats.currentStreak - a.stats.currentStreak);
 
     const badHabits = habits.filter(h => h.type === 'bad').map(h => ({
       ...h,
-      stats: getHabitStats(h.id),
+      stats: getHabitStats(h.id, effectiveToday),
     })).sort((a, b) => b.stats.currentStreak - a.stats.currentStreak);
 
     return {
       goodStreaks: goodHabits,
       badStreaks: badHabits,
     };
-  }, [habits, getHabitStats]);
+  }, [habits, getHabitStats, effectiveToday]);
 
   const statCards = [
     {
@@ -172,9 +151,9 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
     },
     {
       id: 'totalCompleted',
-      title: t('stats.bestStreak'),
-      value: stats.totalGoodCompleted + stats.totalBadCompleted,
-      subtitle: t('stats.totalHabits'),
+      title: t('stats.totalCompleted'),
+      value: stats.totalGoodCompleted,
+      subtitle: t('stats.goodHabits'),
       icon: CalendarCheckIcon,
       color: 'text-purple-600 dark:text-purple-400',
       bgColor: 'bg-purple-50 dark:bg-purple-950/30',
@@ -253,6 +232,7 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
                   </div>
                   <div>
                     <h4 className="text-sm font-semibold text-rose-800 dark:text-rose-200">{t('stats.badHabits')}</h4>
+                    <p className="text-[10px] text-muted-foreground">{t('stats.occurrenceRate')}</p>
                     <Progress value={stats.avgBadCompletionRate} className="h-1.5 mt-2 bg-rose-200/50 dark:bg-rose-900/50" />
                   </div>
                 </div>
@@ -313,14 +293,70 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
                     </div>
                   </div>
                 )}
+                {/* Bad Habits Occurred Frequently */}
+                {habitDetails.badOccurred.length > 0 && (
+                  <div className="space-y-3 pt-2">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-1">{t('stats.badHabitFrequent')}</p>
+                    <div className="space-y-2">
+                      {habitDetails.badOccurred.map(h => (
+                        <div key={h.id} className="group p-3 rounded-xl border border-border/50 bg-muted/20 dark:bg-muted/30 hover:bg-muted/30 transition-all duration-300">
+                          <div className="flex items-center justify-between text-sm mb-2">
+                            <span className="font-medium text-foreground truncate">{h.name}</span>
+                            <span className="text-rose-600 dark:text-rose-400 font-bold bg-rose-100/50 dark:bg-rose-900/30 px-2 py-0.5 rounded-md">
+                              {h.trend.secondHalfRate}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full bg-secondary/50 rounded-full overflow-hidden">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${h.trend.secondHalfRate}%` }}
+                              transition={{ duration: 1, ease: "easeOut" }}
+                              className="h-full bg-rose-500/30 rounded-full"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Bad Habits Controlled / Mostly Avoided */}
+                {habitDetails.badAvoided.length > 0 && (
+                  <div className="space-y-3 pt-2">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-1">{t('stats.badHabitControlled')}</p>
+                    <div className="space-y-2">
+                      {habitDetails.badAvoided.map(h => (
+                        <div key={h.id} className="group p-3 rounded-xl border border-border/50 bg-muted/20 dark:bg-muted/30 hover:bg-muted/30 transition-all duration-300">
+                          <div className="flex items-center justify-between text-sm mb-2">
+                            <span className="font-medium text-foreground truncate">{h.name}</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-100/50 dark:bg-emerald-900/30 px-2 py-0.5 rounded-md">
+                              {h.trend.secondHalfRate}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full bg-secondary/50 rounded-full overflow-hidden">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${h.trend.secondHalfRate}%` }}
+                              transition={{ duration: 1, ease: "easeOut" }}
+                              className="h-full bg-emerald-500/20 rounded-full"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Summary Footer */}
               <div className="mt-6 p-4 rounded-xl bg-muted/20 dark:bg-muted/30 border border-border/50">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground font-medium">{t('stats.overallAverage')}</span>
+                  <div>
+                    <span className="text-muted-foreground font-medium block">{t('stats.overallAverage')}</span>
+                    <span className="text-[10px] text-muted-foreground">{t('stats.goodHabitsAvgNote')}</span>
+                  </div>
                   <span className="font-bold text-xl text-foreground">
-                    {Math.round((stats.avgGoodCompletionRate + stats.avgBadCompletionRate) / 2)}%
+                    {stats.avgGoodCompletionRate}%
                   </span>
                 </div>
               </div>
@@ -351,7 +387,7 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
                 <div>
                   <p className="text-sm font-medium text-orange-800/70 dark:text-orange-200/70">{t('stats.highestStreak')}</p>
                   <div className="text-3xl font-black text-orange-600 dark:text-orange-400 mt-1 flex items-baseline gap-1">
-                    {Math.max(stats.maxGoodStreak, streakDetails.badStreaks[0]?.stats.currentStreak || 0)} <span className="text-base font-medium text-orange-600/60 dark:text-orange-400/60">{t('hero.days')}</span>
+                    {stats.maxGoodLongestStreak} <span className="text-base font-medium text-orange-600/60 dark:text-orange-400/60">{t('hero.days')}</span>
                   </div>
                 </div>
                 <div className="h-12 w-12 rounded-full bg-muted/20 dark:bg-muted/30 flex items-center justify-center">
@@ -374,9 +410,8 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
                         </div>
                         <div className="flex items-center justify-between mb-2">
                           <span className="text-sm font-medium text-foreground z-10">{h.name}</span>
-                          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r from-orange-400/10 to-red-400/10 text-orange-600 dark:text-orange-400 text-xs font-bold z-10 border border-orange-200/20 dark:border-orange-800/30">
-                            <Flame className="h-3 w-3" />
-                            {h.stats.currentStreak} {t('hero.days')}
+                          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold z-10 border border-rose-200/20 dark:border-rose-800/30">
+                            {h.stats.currentStreak} {t('stats.badStreakHint')}
                           </div>
                         </div>
                         <div className="h-1.5 w-full bg-secondary/50 rounded-full overflow-hidden">
@@ -412,9 +447,8 @@ export function StatsOverview({ habits, getHabitStats, logs }: StatsOverviewProp
                         </div>
                         <div className="flex items-center justify-between mb-2">
                           <span className="text-sm font-medium text-foreground z-10">{h.name}</span>
-                          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r from-orange-400/10 to-red-400/10 text-orange-600 dark:text-orange-400 text-xs font-bold z-10 border border-orange-200/20 dark:border-orange-800/30">
-                            <Flame className="h-3 w-3" />
-                            {h.stats.currentStreak} {t('hero.days')}
+                          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold z-10 border border-rose-200/20 dark:border-rose-800/30">
+                            {h.stats.currentStreak} {t('stats.badStreakHint')}
                           </div>
                         </div>
                         <div className="h-1.5 w-full bg-secondary/50 rounded-full overflow-hidden">

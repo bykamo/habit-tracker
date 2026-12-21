@@ -28,6 +28,7 @@ import { useConfetti } from '@/hooks/useConfetti';
 import { useCountUp } from '@/hooks/useCountUp';
 import { useLanguage } from '@/context/language-context';
 import { useSettings } from '@/context/settings-context';
+import { addLocalDays, todayLocalStr } from '@/lib/date';
 
 interface HabitCardProps {
   habit: Habit;
@@ -37,6 +38,7 @@ interface HabitCardProps {
   onUpdate: (updates: Partial<Habit>) => void;
   onDelete: () => void;
   selectedDate: string;
+  todayStr?: string;
   isDraggable?: boolean;
   onDragStart?: (e: React.DragEvent, habitId: string) => void;
   onDragOver?: (e: React.DragEvent, habitId: string) => void;
@@ -54,6 +56,7 @@ export function HabitCard({
   onUpdate, 
   onDelete, 
   selectedDate,
+  todayStr,
   isDraggable = false,
   onDragStart,
   onDragOver,
@@ -67,6 +70,7 @@ export function HabitCard({
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [editName, setEditName] = useState(habit.name);
+  const [editError, setEditError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [isDetailPopupOpen, setIsDetailPopupOpen] = useState(false);
@@ -153,56 +157,69 @@ export function HabitCard({
   const canDrag = isDraggable && !isTouchDevice;
 
   // Use local timezone for date comparison (not UTC)
-  const today = new Date();
-  const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const localDate = todayStr ?? todayLocalStr();
   const isToday = selectedDate === localDate;
-  
-  // Calculate yesterday's date
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayDate = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+  const yesterdayDate = addLocalDays(localDate, -1);
   const isYesterday = selectedDate === yesterdayDate;
-  
+
   // Grace period: allow checking yesterday's habits until 12:00 PM (noon) today
-  const currentHour = today.getHours();
+  const currentHour = new Date().getHours();
   const isGracePeriod = isYesterday && currentHour < 12;
   const canToggle = isToday || isGracePeriod;
 
-  const handleSaveEdit = () => {
-    if (editName.trim()) {
-      onUpdate({ name: editName.trim() });
-      setIsEditDialogOpen(false);
-    }
+  const openEditDialog = () => {
+    setEditName(habit.name);
+    setEditError('');
+    setIsEditDialogOpen(true);
   };
 
-  const handleCheckboxToggle = () => {
+  const handleEditDialogOpenChange = (open: boolean) => {
+    setIsEditDialogOpen(open);
+    if (open) {
+      setEditName(habit.name);
+    }
+    setEditError('');
+  };
+
+  const handleSaveEdit = () => {
+    const trimmed = editName.trim();
+    if (!trimmed) {
+      setEditError(t('habitCard.nameRequired'));
+      return;
+    }
+    setEditError('');
+    onUpdate({ name: trimmed });
+    setIsEditDialogOpen(false);
+  };
+
+  const handleCheckboxToggle = useCallback(() => {
     if (!canToggle || isChecking) return;
-    
+
     // Don't toggle if it was a long press
     if (isLongPress.current) {
       isLongPress.current = false;
       return;
     }
-    
+
     setIsChecking(true);
-    
-    // Trigger confetti if completing (not unchecking)
-    if (!isCompleted) {
-      triggerConfetti(isGood);
+
+    // Confetti hanya saat menyelesaikan habit baik (tidak untuk habit buruk/relapse atau uncheck)
+    if (!isCompleted && isGood) {
+      triggerConfetti(true);
     }
-    
-    const delay = hideAfterComplete ? 700 : 350;
-    
+
+    const delay = hideAfterComplete && isGood ? 700 : 350;
+
     // Haptic feedback on successful toggle
     if (navigator.vibrate) {
       navigator.vibrate(isCompleted ? 15 : 30); // Shorter for uncheck, longer for check
     }
-    
+
     setTimeout(() => {
       onToggle();
       setIsChecking(false);
     }, delay);
-  };
+  }, [canToggle, isChecking, isCompleted, isGood, triggerConfetti, hideAfterComplete, onToggle]);
 
   // Handle swipe end with Apple iOS fluid spring physics
   const handleSwipeEnd = useCallback((_: any, info: { offset: { x: number }; velocity: { x: number } }) => {
@@ -407,6 +424,16 @@ export function HabitCard({
                   checked={isCompleted}
                   onCheckedChange={handleCheckboxToggle}
                   disabled={!canToggle || isChecking}
+                  aria-label={
+                    isGood
+                      ? `${isCompleted ? t('habitCard.markUndone') : t('habitCard.markDone')}: ${habit.name}`
+                      : `${isCompleted ? t('habitCard.unmarkOccurred') : t('habitCard.markOccurred')}: ${habit.name}`
+                  }
+                  title={
+                    isGood
+                      ? (isCompleted ? t('habitCard.markUndone') : t('habitCard.markDone'))
+                      : (isCompleted ? t('habitCard.unmarkOccurred') : t('habitCard.markOccurred'))
+                  }
                   className={`h-6 w-6 rounded-full border-2 habit-checkbox shrink-0 z-20 transition-all duration-500 cubic-bezier(0.34, 1.56, 0.64, 1) ${
                     isGood 
                       ? 'data-[state=checked]:bg-emerald-500 data-[state=checked]:border-emerald-500 dark:data-[state=checked]:bg-emerald-500 dark:data-[state=checked]:border-emerald-500 data-[state=checked]:shadow-[0_0_20px_rgba(16,185,129,0.7)]' 
@@ -433,7 +460,7 @@ export function HabitCard({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <h3 className={`font-medium truncate text-sm sm:text-base ${
-                      isCompleted
+                      isCompleted && isGood
                         ? 'line-through text-muted-foreground'
                         : isGood
                           ? 'text-emerald-600 dark:text-emerald-400'
@@ -441,6 +468,11 @@ export function HabitCard({
                     }`}>
                       {habit.name}
                     </h3>
+                    {!isGood && isCompleted && (
+                      <span className="shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                        {t('habitCard.badHabitDone')}
+                      </span>
+                    )}
                     <motion.div
                       animate={{ rotate: isExpanded ? 90 : 0 }}
                       transition={{ duration: 0.2 }}
@@ -466,7 +498,7 @@ export function HabitCard({
                 </div>
 
                 {/* Baris 2: Mini dots */}
-                {!isCompleted && recentLogs && recentLogs.length > 0 && (
+                {!(isCompleted && isGood) && recentLogs && recentLogs.length > 0 && (
                   <div className="flex items-center gap-1 shrink-0">
                     {recentLogs.map((log, idx) => (
                       <div
@@ -480,7 +512,11 @@ export function HabitCard({
                         style={{
                           opacity: log.completed ? (0.4 + (idx * 0.1)) : 1
                         }}
-                        title={`${log.date}: ${log.completed ? 'Selesai' : 'Belum selesai'}`}
+                        title={`${log.date}: ${
+                          isGood
+                            ? (log.completed ? t('habitCard.done') : t('habitCard.undone'))
+                            : (log.completed ? t('habitCard.badHabitDone') : t('habitCard.badHabitNotOccurred'))
+                        }`}
                       />
                     ))}
                   </div>
@@ -496,7 +532,7 @@ export function HabitCard({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setIsEditDialogOpen(true)}>
+                <DropdownMenuItem onClick={openEditDialog}>
                   <Edit2 className="h-4 w-4 mr-2" />
                   {t('habitCard.editHabit')}
                 </DropdownMenuItem>
@@ -562,23 +598,44 @@ export function HabitCard({
                       </p>
                     </div>
                     <div className="space-y-0.5">
-                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('stats.activeStreak')}</p>
+                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('stats.longestStreak')}</p>
                       <p className="text-sm font-semibold">{stats.longestStreak} {t('hero.days')}</p>
                     </div>
                     <div className="space-y-0.5">
-                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('habitCard.totalDone')}</p>
+                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
+                        {isGood ? t('habitCard.totalDone') : t('habitCard.totalOccurred')}
+                      </p>
                       <p className="text-sm font-semibold">{animatedTotal} {t('habitCard.times')}</p>
                     </div>
                     <div className="space-y-0.5">
-                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">Status</p>
-                      <p className={cn(
-                        "text-[10px] font-medium px-1.5 py-0.5 rounded-full inline-block text-center",
-                        stats.completionRate >= 75 ? "bg-emerald-500/10 text-emerald-600" : 
-                        stats.completionRate >= 50 ? "bg-blue-500/10 text-blue-600" :
-                        "bg-muted text-muted-foreground"
-                      )}>
-                        {stats.completionRate >= 75 ? 'Excellent' : stats.completionRate >= 50 ? 'Good' : 'Needs work'}
-                      </p>
+                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('habitCard.statusLabel')}</p>
+                      {isGood ? (
+                        <p className={cn(
+                          "text-[10px] font-medium px-1.5 py-0.5 rounded-full inline-block text-center",
+                          stats.completionRate >= 75 ? "bg-emerald-500/10 text-emerald-600" :
+                          stats.completionRate >= 50 ? "bg-blue-500/10 text-blue-600" :
+                          "bg-muted text-muted-foreground"
+                        )}>
+                          {stats.completionRate >= 75
+                            ? t('habitCard.statusExcellent')
+                            : stats.completionRate >= 50
+                              ? t('habitCard.statusGood')
+                              : t('habitCard.statusNeedsWork')}
+                        </p>
+                      ) : (
+                        <p className={cn(
+                          "text-[10px] font-medium px-1.5 py-0.5 rounded-full inline-block text-center",
+                          stats.completionRate === 0 ? "bg-emerald-500/10 text-emerald-600" :
+                          stats.completionRate < 50 ? "bg-amber-500/10 text-amber-600" :
+                          "bg-rose-500/10 text-rose-600"
+                        )}>
+                          {stats.completionRate === 0
+                            ? t('habitCard.statusControlled')
+                            : stats.completionRate < 50
+                              ? t('habitCard.statusWatch')
+                              : t('habitCard.statusHighRelapse')}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -606,7 +663,7 @@ export function HabitCard({
       </motion.div>
 
       {/* Edit Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+      <Dialog open={isEditDialogOpen} onOpenChange={handleEditDialogOpenChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('addHabit.editTitle')}</DialogTitle>
@@ -616,17 +673,26 @@ export function HabitCard({
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="name">{t('addHabit.habitNameLabel')}</Label>
+              <Label htmlFor={`name-${habit.id}`}>{t('addHabit.habitNameLabel')}</Label>
               <Input
-                id="name"
+                id={`name-${habit.id}`}
                 value={editName}
-                onChange={(e) => setEditName(e.target.value)}
+                onChange={(e) => {
+                  setEditName(e.target.value);
+                  if (editError) setEditError('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSaveEdit();
+                }}
                 placeholder={t('addHabit.habitNamePlaceholder')}
               />
+              {editError && (
+                <p className="text-xs text-destructive">{editError}</p>
+              )}
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsEditDialogOpen(false)}>
+            <Button variant="outline" onClick={() => handleEditDialogOpenChange(false)}>
               {t('habitCard.cancel')}
             </Button>
             <Button onClick={handleSaveEdit}>{t('habitCard.save')}</Button>
@@ -662,12 +728,14 @@ export function HabitCard({
               {habit.name}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              {isGood ? t('addHabit.goodType') : t('addHabit.badType')} • {isCompleted ? t('habitCard.done') : t('habitCard.undone')}
+              {isGood ? t('addHabit.goodType') : t('addHabit.badType')} • {isGood
+                ? (isCompleted ? t('habitCard.done') : t('habitCard.undone'))
+                : (isCompleted ? t('habitCard.badHabitDone') : t('habitCard.badHabitNotOccurred'))}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">{t('habitCard.totalDone')}</span>
+              <span className="text-muted-foreground">{isGood ? t('habitCard.totalDone') : t('habitCard.totalOccurred')}</span>
               <span className="font-medium">{stats.totalCompleted}x</span>
             </div>
             <div className="flex items-center justify-between text-sm">
@@ -675,11 +743,13 @@ export function HabitCard({
               <span className="font-medium text-orange-500">{stats.currentStreak} {t('hero.days')}</span>
             </div>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">{t('stats.completionRate')}</span>
+              <span className="text-muted-foreground">
+                {isGood ? t('stats.completionRate') : t('stats.occurrenceRate')}
+              </span>
               <span className="font-medium">{stats.completionRate}%</span>
             </div>
             <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">{t('stats.activeStreak')}</span>
+              <span className="text-muted-foreground">{t('stats.longestStreak')}</span>
               <span className="font-medium">{stats.longestStreak} {t('hero.days')}</span>
             </div>
           </div>
