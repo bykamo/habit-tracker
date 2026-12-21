@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="public/logo.webp" alt="Habit Tracker Logo" width="96" />
+<img src="public/logo.webp" alt="HabitKu Logo" width="96" />
 
-# ⚡ Habit Tracker
+# ⚡ HabitKu
 
 **Bangun kebiasaan baik, kurangi kebiasaan buruk, dan jaga konsistensi setiap hari.**
 
@@ -11,7 +11,6 @@
 [![Vite](https://img.shields.io/badge/Vite-7-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3.4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Firebase](https://img.shields.io/badge/Firebase-11-DD2C00?style=for-the-badge&logo=firebase&logoColor=white)](https://firebase.google.com/)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
 
 Aplikasi habit tracker modern dengan cloud sync, statistik interaktif, streak, heatmap aktivitas, dark mode, dan pengalaman mobile yang responsif.
 
@@ -23,9 +22,9 @@ Aplikasi habit tracker modern dengan cloud sync, statistik interaktif, streak, h
 
 ## Tentang
 
-Habit Tracker adalah aplikasi web untuk membangun rutinitas positif sekaligus memantau kebiasaan yang ingin dikurangi. Aplikasi dapat digunakan dalam **Preview Mode** tanpa akun, atau melalui Firebase Authentication agar data tersimpan dan tersinkronisasi di Cloud Firestore.
+HabitKu adalah aplikasi web untuk membangun rutinitas positif sekaligus memantau kebiasaan yang ingin dikurangi. Aplikasi dapat digunakan dalam **Preview Mode** tanpa akun, atau melalui Firebase Authentication agar data tersimpan dan tersinkronisasi di Cloud Firestore.
 
-> Cepat, responsif, mobile-friendly, dan bisa dijalankan secara lokal maupun melalui Docker.
+> Cepat, responsif, mobile-friendly, dan bisa dijalankan secara lokal.
 
 ## Fitur Utama
 
@@ -74,7 +73,6 @@ Habit Tracker adalah aplikasi web untuk membangun rutinitas positif sekaligus me
 | Backend service | Firebase 11 | Authentication dan Cloud Firestore |
 | Animasi | Framer Motion | Transisi dan micro-interactions |
 | Utilities | date-fns | Pengolahan tanggal dan statistik streak |
-| Container | Docker | Build dan deployment yang konsisten |
 
 ## Struktur Project
 
@@ -92,8 +90,6 @@ habit-tracker/
 │   ├── index.css           # Global style dan Tailwind
 │   └── main.tsx            # Entry point React
 ├── .env.example            # Template konfigurasi Firebase
-├── Dockerfile              # Multi-stage production image
-├── docker-compose.yml      # Deployment container pada port 5050
 └── package.json            # Scripts dan dependencies
 ```
 
@@ -101,14 +97,14 @@ habit-tracker/
 
 ### Prasyarat
 
-- Node.js 20 direkomendasikan—sesuai image yang dipakai Docker.
+- Node.js 20 direkomendasikan.
 - npm.
 - Firebase project jika ingin menggunakan login dan cloud sync.
 
 ### 1. Clone repository
 
 ```bash
-git clone https://github.com/kam2k-dev/habit-tracker.git
+git clone https://github.com/bykamo/habit-tracker.git
 cd habit-tracker
 ```
 
@@ -172,27 +168,6 @@ npm run build
 
 Hasil build berada di direktori `dist/`.
 
-## Menjalankan dengan Docker
-
-Pastikan `.env` sudah dikonfigurasi, kemudian jalankan:
-
-```bash
-docker compose up --build -d
-```
-
-Aplikasi tersedia di:
-
-```text
-http://localhost:5050
-```
-
-Cek log atau hentikan container:
-
-```bash
-docker compose logs -f
-docker compose down
-```
-
 ## Keamanan Konfigurasi Firebase
 
 Firebase Web API key bukan pengganti autentikasi dan bukan private server key. Keamanan data tetap harus dijaga melalui:
@@ -227,4 +202,4 @@ Firebase Web API key bukan pengganti autentikasi dan bukan private server key. K
 
 ## Lisensi
 
-Belum ada lisensi open-source yang ditetapkan. Secara default, seluruh hak cipta tetap dimiliki pemilik repository.
+Proyek ini menggunakan lisensi [MIT](LICENSE). Copyright (c) 2026 bykamo.

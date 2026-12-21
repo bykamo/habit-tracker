@@ -8,6 +8,8 @@
     --tg-safe-area-inset-bottom: 0px;
     --tg-content-safe-area-inset-top: 0px;
     --tg-content-safe-area-inset-bottom: 0px;
+    --nav-top: max(12px, calc(env(safe-area-inset-top, 0px) + 8px), calc(var(--tg-safe-area-inset-top, 0px) + 8px), calc(var(--tg-content-safe-area-inset-top, 0px) + 8px));
+    --nav-bottom: max(10px, calc(env(safe-area-inset-bottom, 0px) - 16px), calc(var(--tg-safe-area-inset-bottom, 0px) - 16px), calc(var(--tg-content-safe-area-inset-bottom, 0px) - 16px));
     --background: 60 5% 96%; /* stone-50 */
     --foreground: 24 10% 10%; /* stone-900 */
     --card: 0 0% 100%;
@@ -74,6 +76,21 @@
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 2px;
+  }
+}
+
+/* Cegah auto-zoom iOS Safari pada input berukuran font < 16px */
+@media (max-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
   }
 }
 

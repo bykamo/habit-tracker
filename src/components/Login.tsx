@@ -13,7 +13,7 @@ import { LanguageSwitch } from '@/components/ui/language-switch';
 type AuthView = 'landing' | 'login' | 'register' | 'forgot';
 
 export function Login() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { isTelegram } = useTelegram();
   const {
     user,
@@ -126,7 +126,7 @@ export function Login() {
           <p className="text-sm font-medium truncate">{user.displayName || 'User'}</p>
           <p className="text-xs text-muted-foreground truncate">{user.email}</p>
         </div>
-        <Button variant="ghost" size="icon" onClick={logout} title="Logout">
+        <Button variant="ghost" size="icon" onClick={logout} title="Logout" aria-label={t('nav.logout')}>
           <LogOut className="h-4 w-4" />
         </Button>
       </div>
@@ -179,6 +179,7 @@ export function Login() {
               size="icon" 
               className="rounded-full h-8 w-8 text-muted-foreground hover:bg-background/50"
               onClick={() => setPreviewMode(true)}
+              aria-label={language === 'id' ? 'Tutup dan coba Mode Tamu' : 'Close and try Guest Mode'}
             >
               <X className="h-4 w-4" />
             </Button>

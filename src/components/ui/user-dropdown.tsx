@@ -56,7 +56,10 @@ export function UserDropdown({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Avatar className="cursor-pointer size-[42px] border border-white dark:border-gray-700 hover:ring-2 hover:ring-primary/20 transition-all overflow-hidden">
+        <Avatar
+          className="cursor-pointer size-[42px] border border-white dark:border-gray-700 hover:ring-2 hover:ring-primary/20 transition-all overflow-hidden"
+          aria-label={language === 'id' ? 'Menu akun' : 'Account menu'}
+        >
           {user.avatar ? (
             <AvatarImage src={user.avatar} alt={displayName} referrerPolicy="no-referrer" className="object-cover" />
           ) : null}

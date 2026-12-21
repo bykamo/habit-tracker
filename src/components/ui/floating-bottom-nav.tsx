@@ -40,9 +40,10 @@ export function FloatingBottomNav({
   return (
     <div
       className={cn(
-        'fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 z-50 -translate-x-1/2 px-4 w-full max-w-md md:max-w-4xl',
+        'fixed left-1/2 z-50 -translate-x-1/2 px-4 w-full max-w-md md:max-w-4xl',
         className,
       )}
+      style={{ bottom: 'var(--nav-bottom)' }}
     >
       {/* Bar wrapper - Instagram Floating Navbar Spec (h-16 64px, rounded-full / rounded-[34px]) */}
       <div
