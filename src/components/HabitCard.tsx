@@ -65,7 +65,7 @@ export function HabitCard({
   hideAfterComplete = false,
   recentLogs = []
 }: HabitCardProps) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { swipeDirection } = useSettings();
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -527,7 +527,12 @@ export function HabitCard({
             {/* Actions */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  aria-label={language === 'id' ? `Opsi untuk ${habit.name}` : `Options for ${habit.name}`}
+                >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>

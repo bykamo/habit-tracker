@@ -224,11 +224,13 @@ export function ProfileDialog({ isOpen, onClose, user, onAvatarChange }: Profile
               
               {selectedAvatar && (
                 <motion.button
+                  type="button"
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.9 }}
                   onClick={(e) => { e.stopPropagation(); handleRemoveAvatar(); }}
+                  aria-label={t('profile.removeAvatar')}
                   className="absolute -bottom-1 -right-1 p-1.5 bg-rose-500 text-white rounded-full shadow-md z-10"
                 >
                   <X className="w-3 h-3" />
@@ -349,6 +351,7 @@ export function ProfileDialog({ isOpen, onClose, user, onAvatarChange }: Profile
                         key={idx}
                         type="button"
                         onClick={() => handleSelectPreset(avatarUrl)}
+                        aria-pressed={isSelected}
                         className={`relative aspect-square overflow-hidden rounded-full border-2 transition-all ${
                           isSelected
                             ? "border-primary ring-2 ring-primary/40 scale-105"
@@ -358,6 +361,8 @@ export function ProfileDialog({ isOpen, onClose, user, onAvatarChange }: Profile
                         <img
                           src={avatarUrl}
                           alt={`Avatar ${idx + 1}`}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                         {isSelected && (

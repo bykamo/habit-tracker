@@ -45,7 +45,7 @@ const Navbar1 = ({ user, activeHabitsCount, onLogout, onRequestSignIn, onDeleteA
     <div 
       className="sticky z-50 flex justify-center w-full px-4 transition-all mb-4"
       style={{
-        top: 'calc(max(16px, env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px), var(--tg-content-safe-area-inset-top, 0px)) + 40px)',
+        top: 'var(--nav-top)',
       }}
     >
       <div className="flex items-center justify-between px-4 md:px-6 py-2 md:py-2.5 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-md rounded-full shadow-lg border border-border/50 w-full max-w-4xl relative">
@@ -118,6 +118,8 @@ const Navbar1 = ({ user, activeHabitsCount, onLogout, onRequestSignIn, onDeleteA
             className="md:hidden flex items-center -mr-1"
             onClick={toggleMenu}
             whileTap={{ scale: 0.9 }}
+            aria-label={language === 'id' ? 'Buka menu' : 'Open menu'}
+            aria-expanded={isOpen}
           >
             {isPreviewMode ? (
               <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center shadow-sm">
@@ -199,6 +201,7 @@ const Navbar1 = ({ user, activeHabitsCount, onLogout, onRequestSignIn, onDeleteA
                     onClick={toggleMenu}
                     whileTap={{ scale: 0.9 }}
                     className="p-2 rounded-full hover:bg-muted"
+                    aria-label={language === 'id' ? 'Tutup menu' : 'Close menu'}
                   >
                     <X className="h-5 w-5 text-foreground" />
                   </motion.button>

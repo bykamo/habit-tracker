@@ -32,7 +32,9 @@ export function ThemeSwitch({ className = '' }: ThemeSwitchProps) {
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
+      aria-label={theme === 'light' ? 'Aktifkan mode gelap' : 'Aktifkan mode terang'}
       className={`relative flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-color-primary)] hover:opacity-80 transition-opacity overflow-hidden ${className}`}
     >
       <Sun

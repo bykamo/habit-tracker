@@ -182,17 +182,20 @@ const GitHubCalendar = ({ data, onDayClick, todayStr }: GitHubCalendarProps) => 
       const val = lookup.get(dayStr) || { good: 0, bad: 0 };
       const bg = getColor(val.good, val.bad);
       const isFuture = dayStr > resolvedTodayStr;
+      const cellLabel = `${dayStr}: ${val.good > 0 ? `${val.good} ${goodText}` : ''}${val.good > 0 && val.bad > 0 ? ', ' : ''}${val.bad > 0 ? `${val.bad} ${badText}` : ''}${val.good === 0 && val.bad === 0 ? emptyText : ''}`;
 
       return (
         <button
           key={d}
+          type="button"
           onClick={() => onDayClick?.(dayStr)}
           disabled={isFuture}
           className={`w-3 h-3 rounded-[4px] transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1 ${
             isFuture ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer hover:ring-2 hover:ring-primary/50'
           }`}
           style={{ backgroundColor: bg }}
-          title={`${dayStr}: ${val.good > 0 ? `${val.good} ${goodText}` : ''}${val.good > 0 && val.bad > 0 ? ', ' : ''}${val.bad > 0 ? `${val.bad} ${badText}` : ''}${val.good === 0 && val.bad === 0 ? emptyText : ''}`}
+          title={cellLabel}
+          aria-label={cellLabel}
         />
       );
     });
