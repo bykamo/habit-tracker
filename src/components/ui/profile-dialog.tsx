@@ -58,7 +58,8 @@ export function ProfileDialog({ isOpen, onClose, user, onAvatarChange }: Profile
   const [changePasswordError, setChangePasswordError] = useState<string | null>(null);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const { changePassword, setPassword, deleteAccount, isGoogleProvider, getAuthProvider, telegramUsername } = useAuth();
-  const isTelegramUser = getAuthProvider() === 'telegram';
+  const authProvider = getAuthProvider();
+  const isTelegramUser = authProvider === 'telegram';
 
   // Sync selectedAvatar with user.photoURL when dialog opens or user changes
   useEffect(() => {
@@ -169,11 +170,11 @@ export function ProfileDialog({ isOpen, onClose, user, onAvatarChange }: Profile
     setDeleteAccountLoading(true);
     try {
       const formData = new FormData(e.currentTarget);
-      const password = formData.get("password") as string;
-      await deleteAccount({ password });
+      const password = authProvider === 'email' ? String(formData.get("password") ?? "") : undefined;
+      await deleteAccount(authProvider === 'email' ? { password } : undefined);
       onClose(); // Close profile dialog after account deletion
-    } catch (err: any) {
-      setDeleteAccountError(err?.message ?? "Terjadi kesalahan");
+    } catch (err: unknown) {
+      setDeleteAccountError(err instanceof Error && err.message ? err.message : "Terjadi kesalahan");
     } finally {
       setDeleteAccountLoading(false);
     }
@@ -478,20 +479,38 @@ export function ProfileDialog({ isOpen, onClose, user, onAvatarChange }: Profile
                 <p className="text-xs text-destructive">{deleteAccountError}</p>
               )}
               <form onSubmit={handleDeleteAccountSubmit} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-medium text-muted-foreground mb-1">
-                    Konfirmasi Password
-                  </label>
-                  <input
-                    type="password"
-                    name="password"
-                    required
-                    className="w-full px-3 py-2 border border-input bg-background rounded-md focus:ring-2 focus:ring-ring focus:ring-offset-2 placeholder:text-muted-foreground/40"
-                    placeholder="••••••••"
-                  />
-                </div>
+                {authProvider === 'email' && (
+                  <div>
+                    <label className="block text-xs font-medium text-muted-foreground mb-1">
+                      Konfirmasi Password
+                    </label>
+                    <input
+                      type="password"
+                      name="password"
+                      required
+                      className="w-full px-3 py-2 border border-input bg-background rounded-md focus:ring-2 focus:ring-ring focus:ring-offset-2 placeholder:text-muted-foreground/40"
+                      placeholder="••••••••"
+                    />
+                  </div>
+                )}
+                {authProvider === 'google' && (
+                  <p className="text-xs text-muted-foreground">
+                    Saat Anda menekan Hapus Akun, jendela login Google akan terbuka untuk memverifikasi identitas Anda sebelum data dan akun dihapus.
+                  </p>
+                )}
+                {authProvider === 'telegram' && (
+                  <p className="text-xs text-muted-foreground">
+                    Verifikasi akan dilakukan otomatis menggunakan sesi Telegram aktif Anda sebelum data dan akun dihapus. Jika sesi kedaluwarsa, buka ulang aplikasi dari Telegram.
+                  </p>
+                )}
+                {authProvider === 'unknown' && (
+                  <p className="text-xs text-destructive">
+                    Metode login tidak dikenali sehingga akun tidak dapat diverifikasi ulang untuk dihapus.
+                  </p>
+                )}
                 <div className="flex justify-end space-x-2">
                   <Button
+                    type="button"
                     variant="outline"
                     onClick={() => setIsDeleteAccountOpen(false)}
                     className="flex-1"

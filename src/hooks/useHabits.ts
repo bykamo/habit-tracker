@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Habit, HabitType, HabitLog, HabitStats, DayActivityDetail } from '@/types/habit';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/hooks/useAuth';
+import { getUserCacheKeys } from '@/lib/user-cache';
 import {
   collection,
   doc,
@@ -16,9 +17,6 @@ import {
   type FirestoreError,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-
-const LOCAL_CACHE_VERSION = 'v1';
-const getCacheKey = (userId: string) => `habit-tracker:${LOCAL_CACHE_VERSION}:${userId}`;
 
 // Dummy data for dev mode
 const DEV_HABITS: Habit[] = [
@@ -37,11 +35,82 @@ const DEV_LOGS: HabitLog[] = [
   { habitId: 'dev-5', date: new Date().toISOString().split('T')[0], completed: true },
 ];
 
+interface HabitsCacheState {
+  ownerKey: string;
+  habits: Habit[];
+  logs: HabitLog[];
+  isLoaded: boolean;
+}
+
+function readHabitsCache(ownerKey: string): { habits: Habit[]; logs: HabitLog[]; found: boolean } {
+  if (typeof window === 'undefined') {
+    return { habits: [], logs: [], found: false };
+  }
+  try {
+    const cached = localStorage.getItem(getUserCacheKeys(ownerKey).habits);
+    if (!cached) {
+      return { habits: [], logs: [], found: false };
+    }
+    const parsed = JSON.parse(cached) as { habits?: unknown; logs?: unknown };
+    return {
+      habits: Array.isArray(parsed.habits) ? (parsed.habits as Habit[]) : [],
+      logs: Array.isArray(parsed.logs) ? (parsed.logs as HabitLog[]) : [],
+      found: true,
+    };
+  } catch {
+    return { habits: [], logs: [], found: false };
+  }
+}
+
+function getInitialHabitsState(
+  userId: string | null,
+  isPreviewMode: boolean,
+  isDevMode: boolean,
+): HabitsCacheState {
+  if (isDevMode) {
+    return { ownerKey: 'dev', habits: DEV_HABITS, logs: DEV_LOGS, isLoaded: true };
+  }
+  if (!userId || isPreviewMode) {
+    return { ownerKey: 'guest', habits: [], logs: [], isLoaded: true };
+  }
+  const { habits, logs, found } = readHabitsCache(userId);
+  return {
+    ownerKey: userId,
+    habits: found ? habits : [],
+    logs: found ? logs : [],
+    isLoaded: found,
+  };
+}
+
 export function useHabits() {
   const { user, isPreviewMode, isDevMode } = useAuth();
-  const [habits, setHabits] = useState<Habit[]>([]);
-  const [logs, setLogs] = useState<HabitLog[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const userId = user?.uid ?? null;
+  const currentOwnerKey = isDevMode ? 'dev' : (!userId || isPreviewMode ? 'guest' : userId);
+
+  const [cacheState, setCacheState] = useState<HabitsCacheState>(() =>
+    getInitialHabitsState(userId, isPreviewMode, isDevMode),
+  );
+
+  // Segera reset/muat ulang state saat UID/mode berganti agar data akun lama tidak pernah tampil
+  if (cacheState.ownerKey !== currentOwnerKey) {
+    setCacheState(getInitialHabitsState(userId, isPreviewMode, isDevMode));
+  }
+
+  const { habits, logs, isLoaded } = cacheState;
+
+  const setHabits = useCallback((updater: Habit[] | ((prev: Habit[]) => Habit[])) => {
+    setCacheState(prev => ({
+      ...prev,
+      habits: typeof updater === 'function' ? updater(prev.habits) : updater,
+    }));
+  }, []);
+
+  const setLogs = useCallback((updater: HabitLog[] | ((prev: HabitLog[]) => HabitLog[])) => {
+    setCacheState(prev => ({
+      ...prev,
+      logs: typeof updater === 'function' ? updater(prev.logs) : updater,
+    }));
+  }, []);
 
   // Refs to avoid stale closures in snapshot callbacks
   const habitsRef = useRef<Habit[]>(habits);
@@ -55,111 +124,134 @@ export function useHabits() {
     logsRef.current = logs;
   }, [logs]);
 
-
-  const persistCache = useCallback((nextHabits: Habit[], nextLogs: HabitLog[], userId?: string) => {
-    if (!userId || typeof window === 'undefined') return;
+  const persistCache = useCallback((nextHabits: Habit[], nextLogs: HabitLog[], targetUid?: string) => {
+    if (!targetUid || typeof window === 'undefined') return;
     try {
-      localStorage.setItem(getCacheKey(userId), JSON.stringify({ habits: nextHabits, logs: nextLogs }));
+      localStorage.setItem(
+        getUserCacheKeys(targetUid).habits,
+        JSON.stringify({ habits: nextHabits, logs: nextLogs }),
+      );
     } catch {
       // Ignore cache write failures
     }
   }, []);
 
-  // Load from local cache first, then sync Firestore in background
+  // Sync Firestore in background with strict per-UID isolation
   useEffect(() => {
+    // Segera kosongkan refs sebelum memuat cache UID baru
+    habitsRef.current = [];
+    logsRef.current = [];
+
     if (isDevMode) {
-      setHabits(DEV_HABITS);
-      setLogs(DEV_LOGS);
-      setIsLoaded(true);
+      habitsRef.current = DEV_HABITS;
+      logsRef.current = DEV_LOGS;
       return;
     }
 
-    if (!user || isPreviewMode) {
-      setHabits([]);
-      setLogs([]);
-      setIsLoaded(true);
+    if (!userId || isPreviewMode) {
       return;
     }
 
-    // 1. Load from localStorage cache for instant display
-    const userCacheKey = getCacheKey(user.uid);
-    try {
-      const cached = localStorage.getItem(userCacheKey);
-      if (cached) {
-        const parsed = JSON.parse(cached) as { habits?: Habit[]; logs?: HabitLog[] };
-        if (Array.isArray(parsed.habits)) setHabits(parsed.habits);
-        if (Array.isArray(parsed.logs)) setLogs(parsed.logs);
-        setIsLoaded(true);
-      } else {
-        setIsLoaded(false);
-      }
-    } catch {
-      setIsLoaded(false);
-    }
-
-    // 2. Setup real-time Firestore listeners (background sync)
+    const currentUid = userId;
+    let isActive = true;
     let habitsLoaded = false;
     let logsLoaded = false;
+    let habitsError = false;
+    let logsError = false;
+    let latestHabits: Habit[] = [];
+    let latestLogs: HabitLog[] = [];
+
+    // 1. Load localStorage cache for current UID into refs
+    const cached = readHabitsCache(currentUid);
+    if (cached.found) {
+      latestHabits = cached.habits;
+      latestLogs = cached.logs;
+      habitsRef.current = cached.habits;
+      logsRef.current = cached.logs;
+    }
+
     const checkAllLoaded = () => {
+      if (!isActive) return;
       if (habitsLoaded && logsLoaded) {
-        setIsLoaded(true);
+        // Hanya simpan ke cache setelah kedua snapshot UID ini selesai tanpa error
+        if (!habitsError && !logsError) {
+          persistCache(latestHabits, latestLogs, currentUid);
+        }
+        setCacheState(prev =>
+          prev.ownerKey === currentUid && !prev.isLoaded ? { ...prev, isLoaded: true } : prev,
+        );
       }
     };
 
+    // 2. Setup real-time Firestore listeners (background sync)
     const habitsQuery = query(
       collection(db, 'habits'),
-      where('userId', '==', user.uid)
+      where('userId', '==', currentUid)
     );
 
     const logsQuery = query(
       collection(db, 'logs'),
-      where('userId', '==', user.uid)
+      where('userId', '==', currentUid)
     );
 
     const unsubscribeHabits = onSnapshot(habitsQuery, (snapshot: QuerySnapshot<DocumentData>) => {
+      if (!isActive) return;
       const habitsData = snapshot.docs.map((d: QueryDocumentSnapshot<DocumentData>) => ({
         id: d.id,
         ...d.data(),
       })) as Habit[];
-      setHabits(habitsData);
+      latestHabits = habitsData;
+      habitsRef.current = habitsData;
       habitsLoaded = true;
-      // Update cache with latest from server
-      persistCache(habitsData, logsRef.current, user.uid);
+      habitsError = false;
+      setCacheState(prev =>
+        prev.ownerKey === currentUid ? { ...prev, habits: habitsData } : prev,
+      );
       checkAllLoaded();
     }, (error: FirestoreError) => {
       console.error('Error loading habits:', error);
       habitsLoaded = true;
+      habitsError = true;
       checkAllLoaded();
     });
 
     const unsubscribeLogs = onSnapshot(logsQuery, (snapshot: QuerySnapshot<DocumentData>) => {
+      if (!isActive) return;
       const logsData = snapshot.docs.map((d: QueryDocumentSnapshot<DocumentData>) => ({
         habitId: d.data().habitId as string,
         date: d.data().date as string,
         completed: d.data().completed as boolean,
       })) as HabitLog[];
-      setLogs(logsData);
+      latestLogs = logsData;
+      logsRef.current = logsData;
       logsLoaded = true;
-      // Update cache with latest from server
-      persistCache(habitsRef.current, logsData, user.uid);
+      logsError = false;
+      setCacheState(prev =>
+        prev.ownerKey === currentUid ? { ...prev, logs: logsData } : prev,
+      );
       checkAllLoaded();
     }, (error: FirestoreError) => {
       console.error('Error loading logs:', error);
       logsLoaded = true;
+      logsError = true;
       checkAllLoaded();
     });
 
     // Timeout fallback: show UI even if data not fully loaded
     const timeoutId = setTimeout(() => {
-      setIsLoaded(true);
+      if (!isActive) return;
+      setCacheState(prev =>
+        prev.ownerKey === currentUid && !prev.isLoaded ? { ...prev, isLoaded: true } : prev,
+      );
     }, 1200);
 
     return () => {
+      isActive = false;
       clearTimeout(timeoutId);
       unsubscribeHabits();
       unsubscribeLogs();
     };
-  }, [user, isPreviewMode, isDevMode, persistCache]);
+  }, [userId, isPreviewMode, isDevMode, persistCache]);
 
   const addHabit = useCallback(async (name: string, type: HabitType) => {
     const id = crypto.randomUUID();
@@ -183,7 +275,7 @@ export function useHabits() {
       userId: user.uid,
     });
     return id;
-  }, [user, isPreviewMode, isDevMode]);
+  }, [user, isPreviewMode, isDevMode, setHabits]);
 
   const updateHabit = useCallback(async (id: string, updates: Partial<Habit>) => {
     if (isPreviewMode || isDevMode) {
@@ -195,7 +287,7 @@ export function useHabits() {
     
     const habitRef = doc(db, 'habits', id);
     await setDoc(habitRef, updates, { merge: true });
-  }, [user, isPreviewMode, isDevMode]);
+  }, [user, isPreviewMode, isDevMode, setHabits]);
 
   const deleteHabit = useCallback(async (id: string) => {
     if (isPreviewMode || isDevMode) {
@@ -217,7 +309,7 @@ export function useHabits() {
       batch.delete(doc(db, 'logs', logId));
     });
     await batch.commit();
-  }, [user, logs, isPreviewMode, isDevMode]);
+  }, [user, logs, isPreviewMode, isDevMode, setHabits, setLogs]);
 
   const deleteAllHabits = useCallback(async () => {
     if (isPreviewMode || isDevMode) {
@@ -246,7 +338,7 @@ export function useHabits() {
     // Optimistic update
     setHabits([]);
     setLogs([]);
-  }, [user, habits, logs, isPreviewMode, isDevMode]);
+  }, [user, habits, logs, isPreviewMode, isDevMode, setHabits, setLogs]);
 
   const archiveHabit = useCallback(async (id: string) => {
     if (isPreviewMode || isDevMode) {
@@ -258,7 +350,7 @@ export function useHabits() {
     
     const habitRef = doc(db, 'habits', id);
     await setDoc(habitRef, { archived: true }, { merge: true });
-  }, [user, isPreviewMode, isDevMode]);
+  }, [user, isPreviewMode, isDevMode, setHabits]);
 
   const unarchiveHabit = useCallback(async (id: string) => {
     if (isPreviewMode || isDevMode) {
@@ -270,7 +362,7 @@ export function useHabits() {
     
     const habitRef = doc(db, 'habits', id);
     await setDoc(habitRef, { archived: false }, { merge: true });
-  }, [user, isPreviewMode, isDevMode]);
+  }, [user, isPreviewMode, isDevMode, setHabits]);
 
   const toggleHabitLog = useCallback(async (habitId: string, date: string): Promise<boolean> => {
     const existingLog = logs.find(log => log.habitId === habitId && log.date === date);
@@ -305,7 +397,7 @@ export function useHabits() {
     });
 
     return newCompleted;
-  }, [user, logs, isPreviewMode, isDevMode]);
+  }, [user, logs, isPreviewMode, isDevMode, setLogs]);
 
   const setHabitLog = useCallback(async (habitId: string, date: string, completed: boolean) => {
     if (isPreviewMode || isDevMode) {
@@ -331,7 +423,7 @@ export function useHabits() {
       completed,
       userId: user.uid,
     });
-  }, [user, isPreviewMode, isDevMode]);
+  }, [user, isPreviewMode, isDevMode, setLogs]);
 
   const getHabitLog = useCallback((habitId: string, date: string): boolean => {
     const log = logs.find(l => l.habitId === habitId && l.date === date);

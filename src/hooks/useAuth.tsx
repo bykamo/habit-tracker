@@ -13,14 +13,72 @@ import {
   updatePassword,
   deleteUser,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   linkWithCredential,
   EmailAuthProvider,
   GoogleAuthProvider,
   type User,
 } from 'firebase/auth';
-import { auth, googleProvider } from '@/lib/firebase';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, googleProvider } from '@/lib/firebase';
+import { clearUserCache, migrateLegacyUserCache } from '@/lib/user-cache';
 import { useTelegram } from '@/hooks/useTelegram';
 import { toast } from 'sonner';
+
+const DELETE_BATCH_LIMIT = 450;
+
+function getFirebaseErrorCode(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallback;
+}
+
+function getAuthProviderForUser(targetUser: User | null): AuthProvider {
+  if (!targetUser) return 'unknown';
+  if (targetUser.uid.startsWith('telegram:')) return 'telegram';
+  const providerId = targetUser.providerData[0]?.providerId;
+  if (providerId === EmailAuthProvider.PROVIDER_ID) return 'email';
+  if (providerId === GoogleAuthProvider.PROVIDER_ID) return 'google';
+  return 'unknown';
+}
+
+async function deleteUserFirestoreData(uid: string): Promise<void> {
+  const [habitsSnap, logsSnap, userDocSnap] = await Promise.all([
+    getDocs(query(collection(db, 'habits'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'logs'), where('userId', '==', uid))),
+    getDoc(doc(db, 'users', uid)),
+  ]);
+
+  const refsToDelete = [
+    ...logsSnap.docs.map((d) => d.ref),
+    ...habitsSnap.docs.map((d) => d.ref),
+    ...(userDocSnap.exists() ? [userDocSnap.ref] : []),
+  ];
+
+  for (let i = 0; i < refsToDelete.length; i += DELETE_BATCH_LIMIT) {
+    const batch = writeBatch(db);
+    const chunk = refsToDelete.slice(i, i + DELETE_BATCH_LIMIT);
+    chunk.forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+}
 
 // Dev mode user for testing without Firebase
 const DEV_USER: User = {
@@ -112,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setTelegramUsername(data.user.username);
           }
           const userCredential = await signInWithCustomToken(auth, data.customToken);
+          migrateLegacyUserCache(userCredential.user.uid);
           // Update profile Firebase Client langsung agar displayName & photoURL terisi instan
           if (userCredential.user && (data.user?.displayName || data.user?.photoURL)) {
             await updateProfile(userCredential.user, {
@@ -145,6 +204,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     getRedirectResult(auth)
       .then((result) => {
         if (result?.user) {
+          migrateLegacyUserCache(result.user.uid);
           setUser(result.user);
           setIsPreviewMode(false);
           setForceShowLogin(false);
@@ -157,6 +217,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
     const unsubscribe = onAuthStateChanged(auth, (currentUser: User | null) => {
+      if (currentUser) {
+        migrateLegacyUserCache(currentUser.uid);
+      }
       setUser(currentUser);
       if (currentUser) {
         setIsPreviewMode(false);
@@ -186,6 +249,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const result = await signInWithPopup(auth, googleProvider);
       if (result.user) {
+        migrateLegacyUserCache(result.user.uid);
         setUser(result.user);
         setIsPreviewMode(false);
         setForceShowLogin(false);
@@ -233,6 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setTelegramUsername(data.user.username);
         }
         const userCredential = await signInWithCustomToken(auth, data.customToken);
+        migrateLegacyUserCache(userCredential.user.uid);
         if (userCredential.user && (data.user?.displayName || data.user?.photoURL)) {
           await updateProfile(userCredential.user, {
             displayName: data.user.displayName || userCredential.user.displayName,
@@ -277,17 +342,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = async () => {
     isLoggingOut.current = true;
     setLoading(true);
+    // Ambil UID sebelum signOut; bersihkan cache per-UID dan legacy bahkan jika signOut gagal
+    const uidToClear = !isDevMode ? (auth.currentUser?.uid ?? user?.uid ?? null) : null;
+    if (!isDevMode && uidToClear) {
+      clearUserCache(uidToClear, undefined, { includeLegacy: true });
+    }
     try {
       // Always enable preview mode (main menu) after logout - no login required
       if (!isPreviewMode && !isDevMode) {
         await signOut(auth);
       }
+      setUser(null);
+      setTelegramUsername(null);
       setIsPreviewMode(true);
       setIsDevMode(false);
       setForceShowLogin(false);
     } catch (error) {
       console.error('Error signing out:', error);
-      // Still enable preview mode even if signOut fails
+      // Still clear cache and enable preview mode even if signOut fails
+      if (!isDevMode && uidToClear) {
+        clearUserCache(uidToClear, undefined, { includeLegacy: true });
+      }
+      setUser(null);
+      setTelegramUsername(null);
       setIsPreviewMode(true);
       setIsDevMode(false);
       setForceShowLogin(false);
@@ -315,9 +392,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const reauthenticateCurrent = async (currentUser: User, reauth?: ReauthPayload) => {
-    const providerId = currentUser.providerData[0]?.providerId;
-    if (providerId === EmailAuthProvider.PROVIDER_ID) {
+  const reauthenticateCurrent = async (currentUser: User, reauth?: ReauthPayload): Promise<User> => {
+    const provider = getAuthProviderForUser(currentUser);
+    if (provider === 'email') {
       if (!reauth?.password) {
         throw new Error('Password diperlukan untuk konfirmasi.');
       }
@@ -325,23 +402,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentUser.email ?? '',
         reauth.password,
       );
-      await reauthenticateWithCredential(currentUser, credential);
-      return;
+      const result = await reauthenticateWithCredential(currentUser, credential);
+      return result.user;
     }
-    if (providerId === GoogleAuthProvider.PROVIDER_ID) {
-      // Reauthentication via redirect will cause page reload; user will re-authenticate
-      throw new Error('Silakan login ulang menggunakan tombol Login Google.');
+    if (provider === 'google') {
+      const result = await reauthenticateWithPopup(currentUser, googleProvider);
+      if (result.user.uid !== currentUser.uid) {
+        throw new Error('Akun Google yang dipilih tidak sesuai dengan akun yang sedang masuk.');
+      }
+      return result.user;
+    }
+    if (provider === 'telegram') {
+      const freshInitData = window.Telegram?.WebApp?.initData || initData;
+      if (!freshInitData) {
+        throw new Error('Sesi Telegram tidak tersedia atau kedaluwarsa. Silakan buka ulang aplikasi dari Telegram.');
+      }
+      const endpoint = import.meta.env.VITE_TELEGRAM_AUTH_URL || '/api/telegram-auth';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: freshInitData }),
+      });
+
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: unknown };
+        if (res.status === 400 || res.status === 401) {
+          throw new Error('Sesi Telegram tidak valid atau sudah kedaluwarsa. Silakan buka ulang aplikasi dari Telegram.');
+        }
+        const serverMsg = typeof errData.error === 'string' ? errData.error : null;
+        throw new Error(serverMsg || 'Gagal memverifikasi ulang sesi Telegram. Silakan buka ulang aplikasi dari Telegram.');
+      }
+
+      const data = (await res.json()) as {
+        customToken?: unknown;
+        user?: { id?: unknown };
+      };
+      if (typeof data.customToken !== 'string' || !data.customToken) {
+        throw new Error('Respons autentikasi Telegram tidak lengkap. Silakan buka ulang aplikasi dari Telegram.');
+      }
+      if (data.user && data.user.id !== undefined) {
+        const expectedUid = `telegram:${String(data.user.id)}`;
+        if (expectedUid !== currentUser.uid) {
+          throw new Error('Akun Telegram tidak cocok dengan akun yang sedang masuk. Silakan buka ulang aplikasi dari Telegram.');
+        }
+      }
+
+      const result = await signInWithCustomToken(auth, data.customToken);
+      if (result.user.uid !== currentUser.uid) {
+        throw new Error('Akun Telegram hasil verifikasi tidak cocok dengan akun yang sedang masuk.');
+      }
+      return result.user;
     }
     throw new Error('Metode login tidak dikenali. Tidak dapat mengautentikasi ulang.');
   };
 
-  const getAuthProvider = (): AuthProvider => {
-    if (auth.currentUser?.uid.startsWith('telegram:')) return 'telegram';
-    const providerId = auth.currentUser?.providerData[0]?.providerId;
-    if (providerId === EmailAuthProvider.PROVIDER_ID) return 'email';
-    if (providerId === GoogleAuthProvider.PROVIDER_ID) return 'google';
-    return 'unknown';
-  };
+  const getAuthProvider = (): AuthProvider => getAuthProviderForUser(auth.currentUser);
 
   const sendPasswordReset = async (email: string) => {
     if (!email) {
@@ -413,18 +528,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteAccount = async (reauth?: ReauthPayload) => {
-    if (!auth.currentUser) {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
       throw new Error('Tidak ada pengguna yang sedang masuk.');
     }
+
+    const targetUid = currentUser.uid;
+    let verifiedUser: User;
+
+    // 1. Re-autentikasi sesuai provider terlebih dulu
     try {
-      await reauthenticateCurrent(auth.currentUser, reauth);
-    } catch (err: any) {
-      if (err?.code === 'auth/wrong-password' || err?.code === 'auth/invalid-credential') {
+      verifiedUser = await reauthenticateCurrent(currentUser, reauth);
+    } catch (err: unknown) {
+      const code = getFirebaseErrorCode(err);
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
         throw new Error('Password salah. Akun tidak dapat dihapus.');
       }
-      throw err;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Verifikasi Google dibatalkan. Akun tidak dihapus.');
+      }
+      if (code === 'auth/popup-blocked') {
+        throw new Error('Popup login Google diblokir browser. Izinkan popup lalu coba lagi.');
+      }
+      if (code === 'auth/user-mismatch') {
+        throw new Error('Akun Google yang dipilih tidak sesuai dengan akun yang sedang masuk.');
+      }
+      if (code === 'auth/too-many-requests') {
+        throw new Error('Terlalu banyak percobaan verifikasi. Coba lagi nanti.');
+      }
+      throw new Error(getErrorMessage(err, 'Gagal memverifikasi ulang akun. Akun tidak dihapus.'));
     }
-    await deleteUser(auth.currentUser);
+
+    // 2. Hapus seluruh data Firestore milik user sebelum menghapus akun
+    try {
+      await deleteUserFirestoreData(targetUid);
+    } catch (err: unknown) {
+      console.error('Failed to delete user Firestore data:', err);
+      throw new Error('Gagal menghapus data akun dari server. Akun belum dihapus, silakan coba lagi.');
+    }
+
+    // 3. Bersihkan cache lokal milik UID tersebut
+    clearUserCache(targetUid, undefined, { includeLegacy: true });
+
+    // 4. Hapus akun Firebase Auth
+    try {
+      await deleteUser(verifiedUser);
+    } catch (err: unknown) {
+      console.error('Failed to delete Firebase Auth user after data removal:', err);
+      throw new Error(
+        'Data Anda sudah terhapus dari server, tetapi akun belum berhasil dihapus. Silakan login ulang lalu ulangi penghapusan akun.'
+      );
+    }
+
+    setUser(null);
+    setTelegramUsername(null);
+    setIsPreviewMode(true);
+    setForceShowLogin(false);
   };
 
   return (

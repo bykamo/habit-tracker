@@ -1,8 +1,13 @@
-import { useState, useEffect, useMemo, useRef, lazy, Suspense, memo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense, memo } from 'react';
 import { useHabits } from '@/hooks/useHabits';
 import { useAuth } from '@/hooks/useAuth';
 import { useTelegram } from '@/hooks/useTelegram';
 import { useLanguage } from '@/context/language-context';
+import {
+  getUserCacheKeys,
+  parseNotifiedResets,
+  parseTodayHabitOrder,
+} from '@/lib/user-cache';
 import { Navbar1 } from '@/components/ui/navbar-1';
 import { FloatingBottomNav } from '@/components/ui/floating-bottom-nav';
 import { DailyHero } from '@/components/DailyHero';
@@ -53,27 +58,74 @@ const generateDates = (): string[] => {
 // Pre-calculate all dates (constant)
 const ALL_DATES = generateDates();
 
+function readUserPrefs(userKey: string): { customAvatar: string | null; todayOrder: string[] } {
+  if (typeof window === 'undefined') {
+    return { customAvatar: null, todayOrder: [] };
+  }
+  const keys = getUserCacheKeys(userKey);
+  try {
+    const savedAvatar = localStorage.getItem(keys.customAvatar);
+    const savedOrder = localStorage.getItem(keys.todayHabitOrder);
+    return {
+      customAvatar: savedAvatar || null,
+      todayOrder: parseTodayHabitOrder(savedOrder),
+    };
+  } catch {
+    return { customAvatar: null, todayOrder: [] };
+  }
+}
+
 function App() {
   const { t, currentTranslations } = useLanguage();
   const { user, loading: authLoading, isPreviewMode, isDevMode, logout, requestSignIn, setDevMode } = useAuth();
   const { triggerHapticImpact } = useTelegram();
 
-  const userKey = user?.uid || 'guest';
-  
-  // Load custom avatar from localStorage on mount (partitioned by UID)
-  const [customAvatar, setCustomAvatar] = useState<string | null>(() => {
-    const saved = localStorage.getItem(`customAvatar:${userKey}`) || localStorage.getItem('customAvatar');
-    return saved || null;
-  });
-  
-  // Save custom avatar to localStorage when it changes
+  const userKey = user && !isPreviewMode ? user.uid : 'guest';
+  const cacheKeys = useMemo(() => getUserCacheKeys(userKey), [userKey]);
+
+  // Reload customAvatar & todayOrder setiap userKey berubah tanpa fallback ke key legacy global
+  const [prefsState, setPrefsState] = useState<{
+    loadedKey: string;
+    customAvatar: string | null;
+    todayOrder: string[];
+  }>(() => ({
+    loadedKey: userKey,
+    ...readUserPrefs(userKey),
+  }));
+
+  if (prefsState.loadedKey !== userKey) {
+    setPrefsState({
+      loadedKey: userKey,
+      ...readUserPrefs(userKey),
+    });
+  }
+
+  const { loadedKey, customAvatar, todayOrder } = prefsState;
+
+  const setCustomAvatar = useCallback((avatar: string | null) => {
+    setPrefsState(prev => ({ ...prev, customAvatar: avatar }));
+  }, []);
+
+  const setTodayOrder = useCallback((updater: string[] | ((prev: string[]) => string[])) => {
+    setPrefsState(prev => ({
+      ...prev,
+      todayOrder: typeof updater === 'function' ? updater(prev.todayOrder) : updater,
+    }));
+  }, []);
+
+  // Save custom avatar to localStorage only after state matches active userKey
   useEffect(() => {
-    if (customAvatar) {
-      localStorage.setItem(`customAvatar:${userKey}`, customAvatar);
-    } else {
-      localStorage.removeItem(`customAvatar:${userKey}`);
+    if (loadedKey !== userKey) return;
+    try {
+      if (customAvatar) {
+        localStorage.setItem(cacheKeys.customAvatar, customAvatar);
+      } else {
+        localStorage.removeItem(cacheKeys.customAvatar);
+      }
+    } catch {
+      // Ignore storage write failures
     }
-  }, [customAvatar, userKey]);
+  }, [customAvatar, userKey, loadedKey, cacheKeys.customAvatar]);
 
 
 
@@ -106,12 +158,11 @@ function App() {
   
   // Deteksi streak reset (Brian Tracy concept) - hanya untuk Good Habit
   useEffect(() => {
-    if (!isLoaded || activeHabits.length === 0) return;
+    if (!isLoaded || loadedKey !== userKey || activeHabits.length === 0) return;
     
     try {
-      const resetCacheKey = `notifiedResets:${userKey}`;
-      const notifiedResetsStr = localStorage.getItem(resetCacheKey) || localStorage.getItem('notifiedResets');
-      const notifiedResets = notifiedResetsStr ? JSON.parse(notifiedResetsStr) : {};
+      const resetCacheKey = cacheKeys.notifiedResets;
+      const notifiedResets = parseNotifiedResets(localStorage.getItem(resetCacheKey));
       let updated = false;
 
       activeHabits.forEach(habit => {
@@ -145,16 +196,10 @@ function App() {
     } catch (e) {
       console.error("Error checking streak resets", e);
     }
-  }, [isLoaded, activeHabits, logs, getHabitStats, t, userKey]);
+  }, [isLoaded, loadedKey, activeHabits, logs, getHabitStats, t, userKey, cacheKeys.notifiedResets]);
   
   const [addHabitType, setAddHabitType] = useState<HabitType>('good');
   const [isDeleteAllDialogOpen, setIsDeleteAllDialogOpen] = useState(false);
-  
-  // State for drag ordering in Today tab (partitioned by UID)
-  const [todayOrder, setTodayOrder] = useState<string[]>(() => {
-    const saved = localStorage.getItem(`todayHabitOrder:${userKey}`) || localStorage.getItem('todayHabitOrder');
-    return saved ? JSON.parse(saved) : [];
-  });
   
   // Track which habits are animating (fading out)
   const [animatingHabits, setAnimatingHabits] = useState<Set<string>>(new Set());
@@ -177,10 +222,15 @@ function App() {
   // Drag and drop state - MUST be before any early return
   const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
   
-  // Save order to localStorage when it changes (partitioned by UID)
+  // Save order to localStorage only after state matches active userKey
   useEffect(() => {
-    localStorage.setItem(`todayHabitOrder:${userKey}`, JSON.stringify(todayOrder));
-  }, [todayOrder, userKey]);
+    if (loadedKey !== userKey) return;
+    try {
+      localStorage.setItem(cacheKeys.todayHabitOrder, JSON.stringify(todayOrder));
+    } catch {
+      // Ignore storage write failures
+    }
+  }, [todayOrder, userKey, loadedKey, cacheKeys.todayHabitOrder]);
 
   // Clear pending/animating habits when leaving Today tab or habits change
   useEffect(() => {
@@ -192,6 +242,7 @@ function App() {
 
   // Initialize todayOrder when habits change - MUST be before any early return
   useEffect(() => {
+    if (loadedKey !== userKey || !isLoaded) return;
     const habitIds = activeHabits.map(h => h.id);
     const hasNewIds = habitIds.some(id => !todayOrder.includes(id));
     const hasRemovedIds = todayOrder.some(id => !habitIds.includes(id));
@@ -203,7 +254,7 @@ function App() {
         return [...validOrder, ...newIds];
       });
     }
-  }, [activeHabits, todayOrder]);
+  }, [activeHabits, todayOrder, loadedKey, userKey, isLoaded, setTodayOrder]);
 
   // Initialize dark mode on mount from localStorage (compatibility with old key or new key)
   useEffect(() => {

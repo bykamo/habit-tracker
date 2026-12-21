@@ -6,33 +6,86 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isValidDateString(value) {
+      return value is string
+        && value.size() == 10
+        && value.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$');
+    }
+
+    function isValidCreatedAt(value) {
+      return value is string
+        && value.size() <= 40
+        && value.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])(T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,9})?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d))?$');
+    }
+
+    function isValidHabit(data, habitId) {
+      return data.keys().hasOnly(['id', 'name', 'type', 'color', 'createdAt', 'archived', 'userId'])
+        && data.keys().hasAll(['id', 'name', 'type', 'createdAt', 'userId'])
+        && data.id is string
+        && data.id == habitId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 200
+        && data.type in ['good', 'bad']
+        && isValidCreatedAt(data.createdAt)
+        && (!('archived' in data) || data.archived is bool)
+        && (!('color' in data) || (data.color is string && data.color.size() <= 64))
+        && data.userId is string
+        && data.userId == request.auth.uid;
+    }
+
+    function habitOwnedByUser(habitId) {
+      let habitPath = /databases/$(database)/documents/habits/$(habitId);
+      return exists(habitPath) && get(habitPath).data.userId == request.auth.uid;
+    }
+
+    function isValidLog(data, logId) {
+      return data.keys().hasOnly(['habitId', 'date', 'completed', 'userId'])
+        && data.keys().hasAll(['habitId', 'date', 'completed', 'userId'])
+        && data.habitId is string
+        && data.habitId.size() >= 1
+        && data.habitId.size() <= 128
+        && isValidDateString(data.date)
+        && data.completed is bool
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && logId == data.habitId + '_' + data.date
+        && habitOwnedByUser(data.habitId);
+    }
+
     match /habits/{habitId} {
       allow create: if signedIn()
-        && request.resource.data.userId == request.auth.uid;
+        && isValidHabit(request.resource.data, habitId);
 
       allow read, delete: if signedIn()
         && resource.data.userId == request.auth.uid;
 
       allow update: if signedIn()
         && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == request.auth.uid;
+        && isValidHabit(request.resource.data, habitId);
     }
 
     match /logs/{logId} {
       allow create: if signedIn()
-        && request.resource.data.userId == request.auth.uid;
+        && isValidLog(request.resource.data, logId);
 
       allow read, delete: if signedIn()
         && resource.data.userId == request.auth.uid;
 
       allow update: if signedIn()
         && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == request.auth.uid;
+        && isValidLog(request.resource.data, logId);
     }
 
     match /users/{userId} {
-      allow read, write: if signedIn()
+      allow read, delete: if signedIn()
         && request.auth.uid == userId;
+
+      allow create, update: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
